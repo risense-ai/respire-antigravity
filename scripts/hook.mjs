@@ -15,9 +15,9 @@ const recallTimeoutStages = new Map([
   ['recall', '检索记忆'],
   ['show', '读取记忆正文'],
 ]);
-const receipt = text => ({
+const receipt = (action, text) => ({
   terminationBehavior: 'terminate',
-  injectSteps: [systemStep('Respire · ' + text)],
+  injectSteps: [systemStep('Respire · ' + action + '\n\n' + text)],
 });
 
 const maxReferenceChars = 2400;
@@ -115,12 +115,12 @@ async function handle(event) {
   if (!input) return {};
   if (input.toLowerCase() === updateCommand) {
     try {
-      return receipt(await runUpdate());
+      return receipt('Update', await runUpdate());
     } catch {
-      return receipt('更新失败，请检查网络或插件目录权限。');
+      return receipt('Update', '更新失败，请检查网络或插件目录权限。');
     }
   }
-  if (secret.test(input) && isSave) return receipt('未写入，文本疑似含凭据。');
+  if (secret.test(input) && isSave) return receipt('Remember', '未写入，文本疑似含凭据。');
   const context = isSave ? null : await activityContext(event);
   if (input.toLowerCase() === statusCommand) return {
     terminationBehavior: 'terminate',
@@ -134,12 +134,12 @@ async function handle(event) {
     await runtime.bind();
     if (isSave) {
       const turn = await userStep(event, input);
-      return receipt(await saveOnce(runtime, turn, input.replace(prefix, '')));
+      return receipt('Remember', await saveOnce(runtime, turn, input.replace(prefix, '')));
     }
     return await recall(runtime, input, context);
   } catch (error) {
     console.error('Respire hook:', error.name, error.message);
-    if (isSave) return receipt('未能确认保存结果，请检查 Runtime 和钩子日志。');
+    if (isSave) return receipt('Remember', '未能确认保存结果，请检查 Runtime 和钩子日志。');
     const stage = recallTimeoutStages.get(error.runtimeStage);
     return recallActivity(context, stage ? '召回超时（' + stage + '）' : '召回失败', [], '', input);
   }

@@ -15,7 +15,8 @@ Handles Antigravity lifecycle hooks (`SessionStart`, `PreInvocation`, `PostInvoc
 
 ## Key invariants
 
-- Inject recall reference material via `systemStep` (`systemMessage`), never the deprecated `ephemeralMessage` field.
+- Emit `PreInvocation` recall as a single consolidated `systemMessage` step (`injectSteps.length === 1`), never multiple `PreInvocation` cards or the deprecated `ephemeralMessage` field.
+- Begin every injected `systemMessage` with an explicit action header (`Respire · Recall`, `Respire · Remember`, `Respire · Used`, `Respire · Status`, or `Respire · Update`).
 - Enforce `maxReferenceChars` (`2400`) and `maxItemChars` (`600`) using Unicode code-point / UTF-16 safe truncation so surrogate pairs are never split.
 - Reject or skip secret-bearing inputs (`secret` regex) before recall injection, explicit saves, or background archiving.
 - Claim explicit saves on disk by turn hash (`operations/<sha256>.json`) before calling `runtime.remember` so hook replays cannot duplicate writes.
