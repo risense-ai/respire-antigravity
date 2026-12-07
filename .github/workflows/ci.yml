@@ -1,0 +1,36 @@
+name: Repository CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Repository checks
+        run: node scripts/checks/check-all.mjs
+      - name: Set up project
+        run: make setup
+      - name: Build
+        run: make build
+      - name: Language tests
+        run: make test
+  ci-gate:
+    name: ci-gate
+    if: ${{ always() }}
+    needs: [checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful checks
+        env:
+          CHECK_RESULT: ${{ needs.checks.result }}
+        run: test "$CHECK_RESULT" = success

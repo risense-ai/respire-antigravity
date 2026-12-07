@@ -1,0 +1,8 @@
+#!/usr/bin/env -S node --experimental-default-type=module
+import { spawnSync } from 'node:child_process';
+if (Number(process.versions.node.split('.')[0]) < 22) {
+  throw new Error('Node.js >=22 is required');
+}
+const result = spawnSync('make', ['check'], { stdio: 'inherit', shell: false });
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;

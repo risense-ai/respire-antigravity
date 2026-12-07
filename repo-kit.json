@@ -1,0 +1,7 @@
+{
+  "projectName": "respire-antigravity",
+  "language": "ts",
+  "nodeVersion": ">=22",
+  "maxLines": 600,
+  "ratchet": true
+}
