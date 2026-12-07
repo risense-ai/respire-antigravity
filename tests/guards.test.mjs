@@ -34,10 +34,16 @@ test('manifest and hook contract guard', () => {
     assert.equal(syntax.status, 0, syntax.stderr);
     assert.ok(!readFileSync(full, 'utf8').includes('ephemeralMessage'), `${full} must not use ephemeralMessage`);
   }
+
+  const hookSource = readFileSync(join('scripts', 'hook.mjs'), 'utf8');
+  assert.ok(hookSource.includes("receipt('Remember'"));
+  assert.ok(hookSource.includes("receipt('Update'"));
+  assert.ok(readFileSync(join('scripts', 'activity.mjs'), 'utf8').includes('Respire · Used'));
 });
 
 test('activity and silent update notice guard', async () => {
   const silent = statusReceipt({ recall: null, save: null, update: null });
+  assert.ok(silent.startsWith('Respire · Status\n\n'));
   assert.ok(!silent.includes('Update:'));
 
   const noticed = statusReceipt({
@@ -45,6 +51,7 @@ test('activity and silent update notice guard', async () => {
     save: null,
     update: { current: '0.3.3', latest: '0.3.4' },
   });
+  assert.ok(noticed.startsWith('Respire · Status\n\n'));
   assert.match(noticed, /Update: 发现新版本 v0\.3\.4（当前 v0\.3\.3），发送 \/respire-update 更新/);
 
   const tmpId = 'guard-test-' + Date.now();
@@ -57,9 +64,18 @@ test('activity and silent update notice guard', async () => {
       'Respire recalled reference material.\n\n[12345678] Guard\nBody',
       '普通查询',
     );
-    assert.equal(res.injectSteps.length, 2);
-    assert.ok(res.injectSteps.every(step => !('ephemeralMessage' in step) && typeof step.systemMessage?.systemMessage === 'string'));
-    assert.ok(!res.injectSteps[0].systemMessage.systemMessage.includes('Update:'));
+    assert.equal(res.injectSteps.length, 1);
+    const msg = res.injectSteps[0].systemMessage?.systemMessage;
+    assert.ok(!('ephemeralMessage' in res.injectSteps[0]) && typeof msg === 'string');
+    assert.ok(msg.startsWith('Respire · Recall\n\n'));
+    assert.ok(msg.includes('Memory: 1 条正文'));
+    assert.ok(msg.includes('Respire recalled reference material.'));
+    assert.ok(msg.includes('<!-- Respire-Used:'));
+    assert.ok(!msg.includes('Update:'));
+
+    const empty = await recallActivity({ id: tmpId, update: null }, '无命中', [], '', '普通查询');
+    assert.equal(empty.injectSteps.length, 1);
+    assert.ok(empty.injectSteps[0].systemMessage?.systemMessage.startsWith('Respire · Recall\n\n'));
   } finally {
     rmSync(actFile, { force: true });
   }
