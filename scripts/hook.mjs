@@ -19,6 +19,22 @@ const receipt = text => ({
   injectSteps: [systemStep('Respire · ' + text)],
 });
 
+const maxReferenceChars = 2400;
+const maxItemChars = 600;
+const trimChars = (text, limit) => {
+  const chars = Array.from(text);
+  return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : text;
+};
+const fitUtf16 = (text, maxUnits) => {
+  if (text.length <= maxUnits) return text;
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > maxUnits) break;
+    out += ch;
+  }
+  return out;
+};
+
 async function recall(runtime, query, context) {
   const status = requireOk(await runtime.call('status'));
   if (status.summary?.workspace === 'off') return recallActivity(context, '记忆已关闭', [], '', query);
@@ -34,10 +50,12 @@ async function recall(runtime, query, context) {
   for (const item of active) {
     const short = item.id.slice(0, 8);
     const id = active.filter(other => other.id.startsWith(short)).length > 1 ? item.id : short;
-    const section = '[' + id + '] ' + item.title + '\n' + item.content;
-    const remaining = 6000 - reference.length;
+    const body = trimChars(item.content.trim(), maxItemChars);
+    const section = '[' + id + '] ' + item.title + '\n' + body;
+    const remaining = maxReferenceChars - reference.length;
     if (remaining <= id.length + item.title.length + 5) break;
-    reference += (section + '\n\n').slice(0, remaining);
+    const block = section + '\n\n';
+    reference += block.length > remaining ? fitUtf16(section, remaining) : block;
     injected.push({ id, title: item.title });
   }
   const outcome = injected.length ? '已召回' : hits.length ? '无可注入正文' : '无命中';
