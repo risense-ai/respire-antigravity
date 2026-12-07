@@ -6,6 +6,7 @@ import { activityContext, completeUsage, recallActivity, statusCommand, statusRe
 import { queueArchive } from './archive.mjs';
 import { entry, requireOk, save, secret } from './memory.mjs';
 import { Runtime } from './runtime.mjs';
+import { runUpdate, scheduleUpdateCheck, updateCommand } from './update.mjs';
 
 const prefix = /^(?:记|存|记录|记住|remember)\s*[:：]\s*/i;
 const recallTimeoutStages = new Map([
@@ -112,6 +113,13 @@ async function handle(event) {
   const input = event.lastUserInput.trim();
   const isSave = prefix.test(input);
   if (!input) return {};
+  if (input.toLowerCase() === updateCommand) {
+    try {
+      return receipt(await runUpdate());
+    } catch {
+      return receipt('更新失败，请检查网络或插件目录权限。');
+    }
+  }
   if (secret.test(input) && isSave) return receipt('未写入，文本疑似含凭据。');
   const context = isSave ? null : await activityContext(event);
   if (input.toLowerCase() === statusCommand) return {
@@ -142,6 +150,7 @@ for await (const chunk of process.stdin) chunks.push(chunk);
 const event = JSON.parse(Buffer.concat(chunks));
 let response = {};
 if (process.argv[2] === 'session-start') {
+  await scheduleUpdateCheck().catch(() => {});
   await new Runtime().bind();
 } else if (process.argv[2] === 'stop') {
   await queueArchive(event);

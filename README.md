@@ -28,6 +28,8 @@ Expand the **Hook Json PreInvocation** activity card for the recall result and t
 
 Enter `/respire-status` on its own to display the last recall, usage report, and save status for the current conversation. Background review can still be running when the foreground answer ends. The status command reads its current receipt without starting another review.
 
+Enter `/respire-update` on its own to check GitHub Releases and update the plugin in place (via `git pull --ff-only` for Git installs or SHA-256 verified Release ZIPs). When a newer release is detected in the background, the `Respire 活动` card and `/respire-status` show an update notice.
+
 ## Background memory review
 
 To enable background review, set `RESPIRE_CODEX_PATH` to the absolute path of a compatible Codex executable and restart Antigravity. Use a Codex installation that can run `app-server` with your existing account and configuration. When enabled, the completed turn's user text and available response evidence are sent to the provider configured in Codex for review. Leave the variable unset to keep background review off.

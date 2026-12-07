@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { availableUpdate } from './update.mjs';
 
 const root = join(homedir(), '.gemini', 'config', 'respire-antigravity');
 const statusCommand = '/respire-status';
@@ -83,8 +84,13 @@ export async function activityContext(event) {
   const rows = await transcript(event);
   const current = rows.findLastIndex(row => isUser(row) && row.step_index < event.initialNumSteps);
   if (current < 0) throw new Error('Antigravity activity could not identify current user turn');
-  return { id: key(event, rows[current]), ...(await previous(event, rows, current)) };
+  const [prev, update] = await Promise.all([previous(event, rows, current), availableUpdate()]);
+  return { id: key(event, rows[current]), ...prev, update };
 }
+
+const updateLine = update => update
+  ? 'Update: 发现新版本 v' + update.latest + '（当前 v' + update.current + '），发送 /respire-update 更新'
+  : '';
 
 export function statusReceipt(context) {
   return [
@@ -92,6 +98,7 @@ export function statusReceipt(context) {
     context.recall ? memoryLine(context.recall) : 'Memory: 本对话暂无记录',
     usedLine(context.recall),
     'Last save: ' + (context.save ?? '本对话暂无回执'),
+    ...(updateLine(context.update) ? [updateLine(context.update)] : []),
   ].join('\n\n');
 }
 
@@ -102,6 +109,7 @@ export async function recallActivity(context, status, items, reference, query) {
     'Respire 活动',
     memoryLine(state),
     ...(context.save ? ['Last save: ' + context.save] : []),
+    ...(updateLine(context.update) ? [updateLine(context.update)] : []),
   ].join('\n\n'))];
   if (reference) {
     const usage = state.items.length && !/\b(?:json|xml|csv|yaml)\b|\b(?:reply|return|output) (?:with )?(?:only|exactly)\b|严格格式|仅输出|只输出|固定格式/i.test(query)

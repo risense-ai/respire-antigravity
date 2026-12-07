@@ -8,6 +8,7 @@ import { connectCodex } from './codex.mjs';
 import { statusCommand } from './activity.mjs';
 import { entry, requireOk, save, secret } from './memory.mjs';
 import { Runtime } from './runtime.mjs';
+import { updateCommand } from './update.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -16,7 +17,7 @@ export async function queueArchive(event) {
   const query = event.lastUserInput?.trim();
   // The live host uses NO_TOOL_CALL for a completed response. The public contract calls it model_stop.
   if (!codexPath || event.fullyIdle !== true || !['NO_TOOL_CALL', 'model_stop'].includes(event.terminationReason) ||
-      event.continuationActive || !query || query.toLowerCase() === statusCommand ||
+      event.continuationActive || !query || query.toLowerCase() === statusCommand || query.toLowerCase() === updateCommand ||
       /^(?:记|存|记录|记住|remember)\s*[:：]|^(?:\/nomem|#nomem)(?:\s|$)/i.test(query)) return;
   if (!isAbsolute(codexPath)) throw new Error('RESPIRE_CODEX_PATH must be an absolute executable path');
 
