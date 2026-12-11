@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { connectCodex } from './codex.mjs';
 import { statusCommand } from './activity.mjs';
-import { entry, requireOk, save, secret } from './memory.mjs';
+import { entry, save, secret } from './memory.mjs';
 import { Runtime } from './runtime.mjs';
 import { updateCommand } from './update.mjs';
 
@@ -42,8 +42,7 @@ export async function queueArchive(event) {
 
   const runtime = new Runtime();
   await runtime.bind();
-  const status = requireOk(await runtime.call('status'));
-  if (status.summary?.workspace !== 'normal') return;
+  if (runtime.healthInfo.workspace_mode !== 'normal') return;
   const key = digest([event.conversationId, user.step_index, user.created_at]);
   const dir = join(homedir(), '.gemini', 'config', 'respire-antigravity', 'archive');
   await mkdir(dir, { recursive: true });
@@ -119,16 +118,20 @@ async function review(job, runtime, saved) {
         const args = message.params.arguments;
         switch (args?.action) {
           case 'policy': {
-            const doc = requireOk(await runtime.call('prompt'));
+            const prompt = await runtime.request('GET', '/v1/prompt');
+            const config = await runtime.request('GET', '/v1/agent-config');
+            if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Invalid agent configuration');
+            const doc = { prompt, config: { readonly: config.readonly, memory_off: config.memory_off } };
             policyRead = true;
             return answer(doc);
           }
           case 'recall': {
             if (typeof args.query !== 'string' || !args.query.trim() || secret.test(args.query)) return answer('Invalid query', false);
-            const doc = await runtime.call('recall', ['--limit', '5', '--titles', '--', args.query]);
-            const hits = doc.status === 'skip' ? [] : requireOk(doc).details
-              .filter(hit => typeof hit.title === 'string' && !secret.test(hit.title))
-              .map(hit => ({ id: hit.superseded_by || hit.id, title: hit.title, score: hit.score }));
+            const doc = await runtime.recall({ query: args.query, top_k: 5 });
+            if (!Array.isArray(doc.hits)) throw new Error('Invalid recall response');
+            const hits = doc.hits
+              .filter(hit => typeof hit.memory.title === 'string' && !secret.test(hit.memory.title))
+              .map(hit => ({ id: hit.memory.superseded_by || hit.memory.id, title: hit.memory.title, score: hit.score }));
             for (const hit of hits) reviewed.add(hit.id);
             recalled = true;
             return answer(hits);
@@ -141,7 +144,7 @@ async function review(job, runtime, saved) {
             return answer(row);
           }
           case 'taxonomy': {
-            const doc = requireOk(await runtime.call('taxonomy', ['--list']));
+            const doc = await runtime.request('GET', '/v1/taxonomy');
             taxonomyRead = true;
             return answer(doc);
           }
@@ -179,7 +182,7 @@ async function review(job, runtime, saved) {
             return answer('Unsupported memory operation', false);
         }
       } catch (error) {
-        return answer({ error: error.name }, false);
+        return answer({ error: error.code ?? error.name, status: error.status ?? null, message: error.message }, false);
       }
     },
     onNotification(message) {
@@ -248,15 +251,14 @@ async function main() {
   const saved = [];
   try {
     await report(job.file, { status: 'running' });
-    const runtime = new Runtime();
+    const runtime = new Runtime({ expectedScope: job.scope });
     await runtime.bind();
-    if (!runtime.matchesScope({ scope: job.scope })) throw new Error('Runtime scope changed');
-    const status = requireOk(await runtime.call('status'));
-    const result = status.summary?.workspace === 'normal' ? await review(job, runtime, saved) : 'read-only';
+    const result = runtime.healthInfo.workspace_mode === 'normal' ? await review(job, runtime, saved) : 'read-only';
     await report(job.file, { status: result, ids: saved.map(item => item.id) });
   } catch (error) {
     await report(job.file, { status: 'failed', ids: saved.map(item => item.id),
-      error: error.method ?? error.name });
+      error: error.code ?? error.name, http_status: error.status ?? null,
+      message: error.message, method: error.method });
     process.exitCode = 1;
   }
 }

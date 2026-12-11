@@ -16,11 +16,12 @@ build:
 	node --check scripts/hook.mjs
 	node --check scripts/memory.mjs
 	node --check scripts/runtime.mjs
+	node --check scripts/respire-runtime-client.mjs
 	node --check scripts/update.mjs
 	node --check scripts/checks/check-all.mjs
 
 test:
-	node --test tests/guards.test.mjs
+	node --test tests/guards.test.mjs tests/runtime.test.mjs
 
 check:
 	node scripts/checks/check-all.mjs
