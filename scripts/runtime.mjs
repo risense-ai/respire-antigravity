@@ -19,7 +19,7 @@ export class Runtime extends RuntimeClient {
     try {
       return await this.write({ ...payload, operation_id: operation, idempotency_key: operation });
     } catch (error) {
-      if (!error.writeSubmitted || (!['timeout', 'transport_error', 'aborted'].includes(error.code) &&
+      if (!error.writeSubmitted || (!['timeout', 'transport_error', 'aborted', 'invalid_json'].includes(error.code) &&
           !(error.code === 'http_error' && (error.status === 409 || (error.status >= 500 && error.status < 600))))) throw error;
       console.error('Respire write response unavailable:', error.code, error.status ?? null);
       try {
