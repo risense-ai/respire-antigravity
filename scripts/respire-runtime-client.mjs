@@ -121,6 +121,18 @@ export class RuntimeClient {
     }
     this.url = null;
     this.healthInfo = null;
+    this.endpointInfo = null;
+  }
+
+  _mergeEndpoint(health, endpoint = this.endpointInfo) {
+    if (!endpoint || (endpoint.instance_id && endpoint.instance_id !== health.instance_id)) return health;
+    return {
+      ...(endpoint.account_id !== undefined && { account_id: endpoint.account_id }),
+      ...(endpoint.generation !== undefined && { generation: endpoint.generation }),
+      ...(endpoint.data_dir !== undefined && { data_dir: endpoint.data_dir }),
+      ...(endpoint.space_id !== undefined && { space_id: endpoint.space_id }),
+      ...health,
+    };
   }
 
   async connect() {
@@ -141,7 +153,7 @@ export class RuntimeClient {
           if (endpoint.instance_id && endpoint.instance_id !== health.instance_id) {
             fail('endpoint_mismatch', 'Runtime endpoint identity does not match health');
           }
-          this._connected(candidate, health);
+          this._connected(candidate, health, endpoint);
           return this;
         } catch (error) {
           // Only an unreachable endpoint advances the documented discovery chain.
@@ -155,11 +167,13 @@ export class RuntimeClient {
     return this;
   }
 
-  _connected(url, health) {
+  _connected(url, health, endpoint = null) {
     validateHealth(health);
-    if (this.expectedScope) sameScope(this.expectedScope, scopeOf(health));
+    const merged = this._mergeEndpoint(health, endpoint);
+    if (this.expectedScope) sameScope(this.expectedScope, scopeOf(merged));
     this.url = url;
-    this.healthInfo = health;
+    this.endpointInfo = endpoint;
+    this.healthInfo = merged;
   }
 
   async _send(base, path, method, body, timeout, auth = this.token, proof) {
@@ -196,7 +210,7 @@ export class RuntimeClient {
 
   async health() {
     await this.connect();
-    const health = validateHealth(await this._send(this.url, '/v1/health', 'GET', undefined, this.timeouts.health));
+    const health = this._mergeEndpoint(validateHealth(await this._send(this.url, '/v1/health', 'GET', undefined, this.timeouts.health)));
     if (this.expectedScope) sameScope(this.expectedScope, scopeOf(health));
     return health;
   }

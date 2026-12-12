@@ -7,7 +7,9 @@ export class Runtime extends RuntimeClient {
     if (typeof account_id !== 'string' || !account_id || !Number.isSafeInteger(generation) || generation < 0) {
       throw new Error('Runtime account scope unavailable');
     }
-    if (this.healthInfo.store_ready !== true) throw new Error('Runtime library is locked or unavailable');
+    if (this.healthInfo.store_ready === false || (this.healthInfo.store_ready === undefined && this.healthInfo.status !== 'ready')) {
+      throw new Error('Runtime library is locked or unavailable');
+    }
     this.scope = { account_id, instance_id, generation,
       ...(data_dir !== undefined && { data_dir }), ...(space_id !== undefined && { space_id }) };
     this.expectedScope = { ...this.scope, ...this.expectedScope };
