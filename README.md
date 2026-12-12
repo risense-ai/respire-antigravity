@@ -1,10 +1,12 @@
 # Respire for Antigravity
 
-An Antigravity plugin that recalls memory before the first model invocation and handles explicit save requests in a JavaScript hook. It calls the local Respire Runtime directly over scoped HTTP RPC.
+An Antigravity plugin that recalls memory before the first model invocation and handles explicit save requests in a JavaScript hook. It calls the local Respire Runtime through its authenticated `/v1` HTTP API.
 
 ## Install
 
-Requires Antigravity with native command hooks, Node.js 22 or newer on the Antigravity process PATH, and a running, unlocked Respire Runtime supporting RPC v1. The default address is `127.0.0.1:15169`. Set `RSRS_RPC_PORT` before starting Antigravity if your Runtime uses a different port.
+Requires Antigravity with native command hooks, Node.js 22 or newer on the Antigravity process PATH, and a running, unlocked Respire Runtime with the memory API extensions tracked by [respire#215](https://github.com/risense-ai/respire/issues/215). The vendored client discovers `runtime/endpoint.json` under `RSRS_DATA_DIR` (default `~/.rsrs`) and verifies `/v1/health`. Bearer credentials come from `RSRS_RPC_TOKEN` or `runtime/token` under that root. The client's documented port discovery uses `RSRS_RPC_PORT` or `127.0.0.1:15169` when discovery metadata is absent or unreachable; invalid metadata, denied access, and identity mismatches fail explicitly.
+
+Writes pin the discovered account, instance, and generation in `expected_scope`. Each write carries an operation ID and idempotency key. An uncertain transport outcome triggers one receipt lookup, followed by memory read-back; the plugin never resubmits that write. Older Runtime versions without these routes or scope fields are unsupported. This migration is tracked by [respire#218](https://github.com/risense-ai/respire/issues/218).
 
 Install from the GitHub source with Antigravity's plugin manager:
 
@@ -34,6 +36,6 @@ Enter `/respire-update` on its own to check GitHub Releases and update the plugi
 
 To enable background review, set `RESPIRE_CODEX_PATH` to the absolute path of a compatible Codex executable and restart Antigravity. Use a Codex installation that can run `app-server` with your existing account and configuration. When enabled, the completed turn's user text and available response evidence are sent to the provider configured in Codex for review. Leave the variable unset to keep background review off.
 
-The Antigravity Stop hook hands off eligible turns to a separate process and returns before review. Codex opens an ephemeral thread with a restricted memory tool. The tool uses the local Respire Runtime RPC and checks matching records, the selected parent and the written entry. Normal chat stays in Antigravity. Background review will leave a fact pending if the existing entry needs an update or a suitable parent cannot be established.
+The Antigravity Stop hook hands off eligible turns to a separate process and returns before review. Codex opens an ephemeral thread with a restricted memory tool. The tool uses the local Respire Runtime HTTP API and checks matching records, the selected parent and the written entry. Normal chat stays in Antigravity. Background review will leave a fact pending if the existing entry needs an update or a suitable parent cannot be established.
 
 Local outcomes and verified memory IDs are recorded under `~/.gemini/config/respire-antigravity/archive`. The archive status files contain no conversation text.

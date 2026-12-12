@@ -1,20 +1,14 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { activityContext, completeUsage, recallActivity, statusCommand, statusReceipt, systemStep } from './activity.mjs';
 import { queueArchive } from './archive.mjs';
-import { entry, requireOk, save, secret } from './memory.mjs';
+import { entry, save, secret } from './memory.mjs';
 import { Runtime } from './runtime.mjs';
 import { runUpdate, scheduleUpdateCheck, updateCommand } from './update.mjs';
 
 const prefix = /^(?:记|存|记录|记住|remember)\s*[:：]\s*/i;
-const recallTimeoutStages = new Map([
-  ['health', '连接 Runtime'],
-  ['status', '检查记忆库状态'],
-  ['recall', '检索记忆'],
-  ['show', '读取记忆正文'],
-]);
 const receipt = (action, text) => ({
   terminationBehavior: 'terminate',
   injectSteps: [systemStep('Respire · ' + action + '\n\n' + text)],
@@ -37,13 +31,11 @@ const fitUtf16 = (text, maxUnits) => {
 };
 
 async function recall(runtime, query, context) {
-  const status = requireOk(await runtime.call('status'));
-  if (status.summary?.workspace === 'off') return recallActivity(context, '记忆已关闭', [], '', query);
-  const doc = await runtime.call('recall', ['--limit', '5', '--titles', '--', query]);
-  if (doc.status === 'skip') return recallActivity(context, '无命中', [], '', query);
-  const hits = requireOk(doc).details;
+  const health = await runtime.health();
+  if (health.workspace_mode === 'off') return recallActivity(context, '记忆已关闭', [], '', query);
+  const { hits } = await runtime.recall({ query, top_k: 5 });
   if (!Array.isArray(hits)) throw new Error('Invalid recall response');
-  const ids = [...new Set(hits.map(hit => hit.superseded_by || hit.id))];
+  const ids = [...new Set(hits.map(hit => hit.memory.superseded_by || hit.memory.id))];
   const items = await Promise.all(ids.map(id => entry(runtime, id)));
   const active = items.filter(item => !item.superseded_by && !secret.test(item.title) && !secret.test(item.content));
   const injected = [];
@@ -84,7 +76,7 @@ async function userStep(event, query) {
 }
 
 async function saveOnce(runtime, user, input) {
-  // The claim stays on disk even after a crash, so a replay cannot resubmit a write.
+  // Keep claims after success, uncertainty or a crash; release definite failures for retry.
   const state = join(homedir(), '.gemini', 'config', 'respire-antigravity', 'operations');
   await mkdir(state, { recursive: true });
   const operation = createHash('sha256').update(JSON.stringify(user)).digest('hex');
@@ -100,8 +92,9 @@ async function saveOnce(runtime, user, input) {
   try {
     text = await save(runtime, input, operation);
   } catch (error) {
-    console.error('Respire save review failed:', error.name, error.message);
-    text = '未完成保存审核，请检查 Runtime 与钩子日志。';
+    console.error('Respire save review failed:', error.code ?? error.name, error.status ?? null, error.message);
+    await unlink(file);
+    return '未写入，保存审核或提交失败，请检查 Runtime 与钩子日志。';
   }
   await writeFile(file + '.tmp', JSON.stringify({ text }), { mode: 0o600 });
   await rename(file + '.tmp', file);
@@ -130,7 +123,8 @@ async function handle(event) {
     return recallActivity(context, '已跳过', [], '', input);
   }
   try {
-    const runtime = new Runtime();
+    // Share one save deadline across discovery, review, write, receipts and read-back; the hook limit is 120s.
+    const runtime = new Runtime({ signal: isSave ? AbortSignal.timeout(100000) : undefined });
     await runtime.bind();
     if (isSave) {
       const turn = await userStep(event, input);
@@ -138,10 +132,9 @@ async function handle(event) {
     }
     return await recall(runtime, input, context);
   } catch (error) {
-    console.error('Respire hook:', error.name, error.message);
+    console.error('Respire hook:', error.code ?? error.name, error.status ?? null, error.message);
     if (isSave) return receipt('Remember', '未能确认保存结果，请检查 Runtime 和钩子日志。');
-    const stage = recallTimeoutStages.get(error.runtimeStage);
-    return recallActivity(context, stage ? '召回超时（' + stage + '）' : '召回失败', [], '', input);
+    return recallActivity(context, error.code === 'timeout' ? '召回超时' : '召回失败', [], '', input);
   }
 }
 

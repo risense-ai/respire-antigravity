@@ -18,6 +18,7 @@ Checks GitHub Releases quietly in the background at `SessionStart`, surfaces an 
 - Refuse Git updates if the plugin directory has uncommitted changes (`git status --porcelain` non-empty) and pull strictly with `--ff-only`.
 - Refuse ZIP updates unless `zipUrl` and `sumsUrl` match the repository release prefix and the downloaded archive matches its `SHA256SUMS` digest.
 - Copy only the release allowlist (`LICENSE`, `README.md`, `plugin.json`, `hooks.json`, `scripts`) when applying a ZIP update so user-local state is preserved.
+- Keep the vendored `scripts/respire-runtime-client.mjs` inside `scripts` so both the release archive and ZIP updater include it.
 
 ## Guard tests
 
