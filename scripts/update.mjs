@@ -13,7 +13,7 @@ const stateFile = join(stateDir, 'update.json');
 const releaseApi = 'https://api.github.com/repos/risense-ai/respire-antigravity/releases/latest';
 const repoDownloadPrefix = 'https://github.com/risense-ai/respire-antigravity/releases/download/';
 const checkIntervalMs = 12 * 60 * 60 * 1000;
-const bundleFiles = ['LICENSE', 'README.md', 'plugin.json', 'hooks.json', 'scripts'];
+const bundleFiles = ['LICENSE', 'README.md', 'plugin.json', 'hooks.json', 'mcp_config.json', 'scripts'];
 
 export const updateCommand = '/respire-update';
 
@@ -160,6 +160,7 @@ export async function applyZipUpdate(root, info, fetchFn = fetch) {
     const source = (await exists(join(nested, 'plugin.json'))) ? nested : extractDir;
     const manifest = JSON.parse(await readFile(join(source, 'plugin.json'), 'utf8'));
     JSON.parse(await readFile(join(source, 'hooks.json'), 'utf8'));
+    JSON.parse(await readFile(join(source, 'mcp_config.json'), 'utf8'));
     if (manifest.version !== info.latest || !(await exists(join(source, 'scripts', 'hook.mjs')))) {
       throw new Error('Invalid extracted package');
     }

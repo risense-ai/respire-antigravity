@@ -70,9 +70,11 @@ async function previous(event, rows, current) {
 }
 
 const displayTitle = title => Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, 80).join('');
-const memoryLine = state => state.items.length
-  ? 'Memory: ' + state.items.length + ' 条正文\n' + state.items.map(item => '- ' + item.id + ' ' + item.title).join('\n')
-  : 'Memory: ' + state.status;
+const memoryLine = state => {
+  if (!state.items.length) return 'Memory: ' + state.status;
+  const label = state.mode === 'titles' ? ' 条标题' : ' 条正文';
+  return 'Memory: ' + state.items.length + label + '\n' + state.items.map(item => '- ' + item.id + ' ' + item.title).join('\n');
+};
 
 function usedLine(state) {
   if (!state || state.used === undefined) return 'Used: 暂无可核对的报告';
@@ -80,12 +82,20 @@ function usedLine(state) {
   return 'Used: ' + state.used.map(({ id, label }) => id + ' [' + label + ']').join(', ');
 }
 
+function extractUserText(row) {
+  if (!row || typeof row.content !== 'string') return '';
+  const match = row.content.replaceAll('\r\n', '\n').match(/^<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/);
+  return (match ? match[1] : row.content).trim();
+}
+
 export async function activityContext(event) {
   const rows = await transcript(event);
   const current = rows.findLastIndex(row => isUser(row) && row.step_index < event.initialNumSteps);
   if (current < 0) throw new Error('Antigravity activity could not identify current user turn');
+  const prevRow = rows.slice(0, current).findLast(isUser);
+  const previousUserText = extractUserText(prevRow);
   const [prev, update] = await Promise.all([previous(event, rows, current), availableUpdate()]);
-  return { id: key(event, rows[current]), ...prev, update };
+  return { id: key(event, rows[current]), previousUserText, ...prev, update };
 }
 
 const updateLine = update => update
@@ -102,8 +112,12 @@ export function statusReceipt(context) {
   ].join('\n\n');
 }
 
-export async function recallActivity(context, status, items, reference, query) {
-  const state = { status, items: items.map(item => ({ id: item.id, title: displayTitle(item.title) })) };
+export async function recallActivity(context, status, items, reference, query, options = {}) {
+  const state = {
+    status,
+    ...(options.mode ? { mode: options.mode } : {}),
+    items: items.map(item => ({ id: item.id, title: displayTitle(item.title) })),
+  };
   await store(context.id, state);
   const parts = [
     'Respire · Recall',

@@ -31,12 +31,14 @@ jobs:
           assert.ok(hooks['respire-memory'].PreInvocation.length);
           assert.ok(hooks['respire-memory'].PostInvocation.length);
           assert.ok(hooks['respire-memory'].Stop.length);
+          const mcp = JSON.parse(readFileSync('mcp_config.json'));
+          assert.ok(mcp.mcpServers['respire-memory']);
           JS
           for script in scripts/*.mjs; do node --check "$script"; done
       - name: Package release
         run: |
           artifact="respire-antigravity-${GITHUB_REF_NAME}.zip"
-          git archive --format=zip --prefix=respire-antigravity/ --output="$artifact" HEAD LICENSE README.md plugin.json hooks.json scripts
+          git archive --format=zip --prefix=respire-antigravity/ --output="$artifact" HEAD LICENSE README.md plugin.json hooks.json mcp_config.json scripts
           sha256sum "$artifact" > SHA256SUMS
       - name: Publish GitHub release
         env:

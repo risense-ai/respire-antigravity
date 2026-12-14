@@ -4,7 +4,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { activityContext, completeUsage, recallActivity, statusCommand, statusReceipt, systemStep } from './activity.mjs';
 import { queueArchive } from './archive.mjs';
-import { entry, save, secret } from './memory.mjs';
+import { save, secret } from './memory.mjs';
+import { cleanQuery, createClient, ensureReady, formatRuntimeError, formatTitleBlock, recallTitles } from './openapi.mjs';
+import { containsSecret } from './respire-runtime-client.mjs';
 import { Runtime } from './runtime.mjs';
 import { runUpdate, scheduleUpdateCheck, updateCommand } from './update.mjs';
 
@@ -14,46 +16,13 @@ const receipt = (action, text) => ({
   injectSteps: [systemStep('Respire · ' + action + '\n\n' + text)],
 });
 
-const maxReferenceChars = 2400;
-const maxItemChars = 600;
-const trimChars = (text, limit) => {
-  const chars = Array.from(text);
-  return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : text;
-};
-const fitUtf16 = (text, maxUnits) => {
-  if (text.length <= maxUnits) return text;
-  let out = '';
-  for (const ch of text) {
-    if (out.length + ch.length > maxUnits) break;
-    out += ch;
-  }
-  return out;
-};
-
-async function recall(runtime, query, context) {
-  const health = await runtime.health();
-  if (health.workspace_mode === 'off') return recallActivity(context, '记忆已关闭', [], '', query);
-  const { hits } = await runtime.recall({ query, top_k: 5 });
-  if (!Array.isArray(hits)) throw new Error('Invalid recall response');
-  const ids = [...new Set(hits.map(hit => hit.memory.superseded_by || hit.memory.id))];
-  const items = await Promise.all(ids.map(id => entry(runtime, id)));
-  const active = items.filter(item => !item.superseded_by && !secret.test(item.title) && !secret.test(item.content));
-  const injected = [];
-  let reference = '';
-  for (const item of active) {
-    const short = item.id.slice(0, 8);
-    const id = active.filter(other => other.id.startsWith(short)).length > 1 ? item.id : short;
-    const body = trimChars(item.content.trim(), maxItemChars);
-    const section = '[' + id + '] ' + item.title + '\n' + body;
-    const remaining = maxReferenceChars - reference.length;
-    if (remaining <= id.length + item.title.length + 5) break;
-    const block = section + '\n\n';
-    reference += block.length > remaining ? fitUtf16(section, remaining) : block;
-    injected.push({ id, title: item.title });
-  }
-  const outcome = injected.length ? '已召回' : hits.length ? '无可注入正文' : '无命中';
-  return recallActivity(context, outcome, injected,
-    reference && 'Respire recalled reference material.\n\n' + reference, query);
+async function recall(client, rawQuery, context) {
+  const query = cleanQuery(rawQuery, context.previousUserText);
+  const { off, hits } = await recallTitles(client, query, { limit: 5 });
+  if (off) return recallActivity(context, '记忆已关闭', [], '', rawQuery);
+  if (!hits.length) return recallActivity(context, '无命中', [], '', rawQuery);
+  const reference = formatTitleBlock(hits);
+  return recallActivity(context, '已召回标题', hits, reference, rawQuery, { mode: 'titles' });
 }
 
 async function userStep(event, query) {
@@ -119,22 +88,27 @@ async function handle(event) {
     terminationBehavior: 'terminate',
     injectSteps: [systemStep(statusReceipt(context))],
   };
-  if (!isSave && (/^(?:\/nomem|#nomem)(?:\s|$)/i.test(input) || secret.test(input))) {
+  if (!isSave && (/^(?:\/nomem|#nomem)(?:\s|$)/i.test(input) || containsSecret(input))) {
     return recallActivity(context, '已跳过', [], '', input);
   }
-  try {
-    // Share one save deadline across discovery, review, write, receipts and read-back; the hook limit is 120s.
-    const runtime = new Runtime({ signal: isSave ? AbortSignal.timeout(100000) : undefined });
-    await runtime.bind();
-    if (isSave) {
+  if (isSave) {
+    try {
+      // Share one save deadline across discovery, review, write, receipts and read-back; the hook limit is 120s.
+      const runtime = new Runtime({ signal: AbortSignal.timeout(100000) });
+      await runtime.bind();
       const turn = await userStep(event, input);
       return receipt('Remember', await saveOnce(runtime, turn, input.replace(prefix, '')));
+    } catch (error) {
+      console.error('Respire hook:', error.code ?? error.name, error.status ?? null, error.message);
+      return receipt('Remember', '未能确认保存结果，请检查 Runtime 和钩子日志。');
     }
-    return await recall(runtime, input, context);
+  }
+  const client = createClient();
+  try {
+    return await recall(client, input, context);
   } catch (error) {
-    console.error('Respire hook:', error.code ?? error.name, error.status ?? null, error.message);
-    if (isSave) return receipt('Remember', '未能确认保存结果，请检查 Runtime 和钩子日志。');
-    return recallActivity(context, error.code === 'timeout' ? '召回超时' : '召回失败', [], '', input);
+    console.error('Respire OpenAPI recall:', error.code ?? error.name, error.status ?? null, error.message);
+    return recallActivity(context, formatRuntimeError(error, client), [], '', input);
   }
 }
 
@@ -144,7 +118,12 @@ const event = JSON.parse(Buffer.concat(chunks));
 let response = {};
 if (process.argv[2] === 'session-start') {
   await scheduleUpdateCheck().catch(() => {});
-  await new Runtime().bind();
+  const client = createClient();
+  try {
+    await ensureReady(client);
+  } catch (error) {
+    console.error('Respire OpenAPI session-start:', formatRuntimeError(error, client));
+  }
 } else if (process.argv[2] === 'stop') {
   await queueArchive(event);
 } else if (process.argv[2] === 'post') {

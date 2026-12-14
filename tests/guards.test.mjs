@@ -27,6 +27,9 @@ test('manifest and hook contract guard', () => {
   assert.ok(entry?.PostInvocation?.length);
   assert.ok(entry?.Stop?.length);
 
+  const mcp = JSON.parse(readFileSync('mcp_config.json', 'utf8'));
+  assert.ok(mcp?.mcpServers?.['respire-memory']?.command === 'node');
+
   for (const file of readdirSync('scripts')) {
     if (!file.endsWith('.mjs')) continue;
     const full = join('scripts', file);

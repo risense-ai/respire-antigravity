@@ -7,7 +7,10 @@ Handles Antigravity lifecycle hooks (`SessionStart`, `PreInvocation`, `PostInvoc
 ## Source files
 
 - [hooks.json](../../hooks.json) — declares command hooks routed to `scripts/hook.mjs`.
-- [scripts/hook.mjs](../../scripts/hook.mjs) — entry point for hook events, recall budget enforcement, and explicit save/command routing.
+- [mcp_config.json](../../mcp_config.json) — declares the read-only `respire-memory` stdio MCP server (`scripts/mcp-server.mjs`).
+- [scripts/hook.mjs](../../scripts/hook.mjs) — entry point for hook events, OpenAPI v1 title-tier recall, and explicit save/command routing.
+- [scripts/openapi.mjs](../../scripts/openapi.mjs) — OpenAPI v1 recall/show helpers, deterministic query cleanup, taxonomy-root filtering, and Runtime-down error formatting.
+- [scripts/mcp-server.mjs](../../scripts/mcp-server.mjs) — read-only MCP tools `respire_recall` and `respire_show` backed by OpenAPI v1.
 - [scripts/activity.mjs](../../scripts/activity.mjs) — builds activity summary system messages and tracks per-turn usage reports.
 - [scripts/memory.mjs](../../scripts/memory.mjs) — validates memory IDs, filters secrets, and verifies candidate/parent rules on save.
 - [scripts/runtime.mjs](../../scripts/runtime.mjs) — pins the Runtime scope and retrieves receipts after uncertain writes.
@@ -18,8 +21,9 @@ Handles Antigravity lifecycle hooks (`SessionStart`, `PreInvocation`, `PostInvoc
 
 - Emit `PreInvocation` recall as a single consolidated `systemMessage` step (`injectSteps.length === 1`), never multiple `PreInvocation` cards or the deprecated `ephemeralMessage` field.
 - Begin every injected `systemMessage` with an explicit action header (`Respire · Recall`, `Respire · Remember`, `Respire · Used`, `Respire · Status`, or `Respire · Update`).
-- Enforce `maxReferenceChars` (`2400`) and `maxItemChars` (`600`) using Unicode code-point / UTF-16 safe truncation so surrogate pairs are never split.
-- Reject or skip secret-bearing inputs (`secret` regex) before recall injection, explicit saves, or background archiving.
+- `PreInvocation` auto-recall uses OpenAPI v1 (`POST /v1/memories/recall`) with title-tier injection after deterministic query cleanup and taxonomy-root filtering; model-driven keyword re-queries and on-demand body reads go through the read-only MCP tools (`respire_recall`, `respire_show`).
+- Report Runtime connectivity/timeout/auth/readiness failures explicitly in `Respire · Recall` and MCP tool error responses so the user is prompted to start Runtime while keeping chat fail-open.
+- OpenAPI v1 recall/read paths rely on `respire-runtime-client.mjs` `containsSecret`, while explicit saves and background archiving retain `scripts/memory.mjs`'s `secret` regex.
 - Claim explicit saves on disk by turn hash (`operations/<sha256>.json`) before calling `runtime.remember` so hook replays cannot duplicate writes.
 - Use `/v1/health` for workspace mode and `/v1/agent-config` for account policy. Resolve short IDs through `/v1/memories/resolve` before reading a memory.
 - Recheck the pinned scope before and after memory and policy reads, including recall and candidates; discard responses if the account, instance, or generation changes. Background policy tools expose only `readonly` and `memory_off` from agent configuration.

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "respire-memory": {
+      "command": "node",
+      "args": [
+        "-e",
+        "Promise.all([import('node:fs'),import('node:os'),import('node:path'),import('node:url')]).then(async ([{default:fs},{default:os},{default:path},{pathToFileURL}])=>{const t=path.join(os.homedir(),'.gemini','config','plugins','respire-antigravity','scripts','mcp-server.mjs');if(!fs.existsSync(t))throw new Error('respire-antigravity mcp-server.mjs not found');await import(pathToFileURL(t).href);})"
+      ]
+    }
+  }
+}
