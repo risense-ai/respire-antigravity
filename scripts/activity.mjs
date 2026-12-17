@@ -72,8 +72,8 @@ async function previous(event, rows, current) {
 const displayTitle = title => Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, 80).join('');
 const memoryLine = state => {
   if (!state.items.length) return 'Memory: ' + state.status;
-  const label = state.mode === 'titles' ? ' 条标题' : ' 条正文';
-  return 'Memory: ' + state.items.length + label + '\n' + state.items.map(item => '- ' + item.id + ' ' + item.title).join('\n');
+  if (state.mode === 'titles') return 'Memory: ' + state.items.length + ' 条候选';
+  return 'Memory: ' + state.items.length + ' 条正文\n' + state.items.map(item => '- ' + item.id + ' ' + item.title).join('\n');
 };
 
 function usedLine(state) {

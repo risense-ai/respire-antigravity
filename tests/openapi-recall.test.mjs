@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeError } from '../scripts/respire-runtime-client.mjs';
-import { cleanQuery, createClient, formatRuntimeError, formatTitleBlock, isTaxonomyRoot, recallTitles, showMemory } from '../scripts/openapi.mjs';
+import { cleanQuery, createClient, formatRuntimeError, formatTitleBlock, isTaxonomyRoot, recallTitles, showMemory, workspaceProjectName } from '../scripts/openapi.mjs';
 
 const ID_ROOT = 'b4eafaed-0000-4000-8000-000000000001';
 const ID_HIT1 = '11111111-2222-4333-8444-555555555551';
@@ -44,7 +44,60 @@ test('cleanQuery strips conversational fillers and enriches short deictic turns'
   const noLeak = cleanQuery('继续按这个改', 'token: ghp_1234567890abcdef123456 respire-antigravity');
   assert.equal(noLeak, '继续按这个改');
 
+  const withProject = cleanQuery('从看板获取问题给我列出来', '', 'lc-NT');
+  assert.ok(withProject.startsWith('lc-NT '));
+
+  const noDupProject = cleanQuery('lc-NT 看板问题', '', 'lc-NT');
+  assert.equal(noDupProject, 'lc-NT 看板问题');
+
+  const noSubstringSkip = cleanQuery('wait for response', '', 'ai');
+  assert.equal(noSubstringSkip, 'ai wait for response');
+
+  const noSecretProject = cleanQuery('继续', '', 'token: ghp_1234567890abcdef123456');
+  assert.equal(noSecretProject, '继续');
+
   assert.equal(cleanQuery('帮我看看'), '帮我看看');
+});
+
+test('workspaceProjectName extracts clean project names and rejects generic/unsafe paths', () => {
+  assert.equal(workspaceProjectName({ cwd: 'D:\\sources\\repos\\lc-NT\\' }), 'lc-NT');
+  assert.equal(workspaceProjectName({ workspaceRoot: '/home/dev/my-app' }), 'my-app');
+  assert.equal(workspaceProjectName({ workspaceFolders: [{ uri: 'file:///D:/repos/awesome-tool' }] }), 'awesome-tool');
+  assert.equal(workspaceProjectName({ cwd: 'C:\\Users\\tb16p\\Desktop', workspaceFolders: [{ uri: 'file:///D:/repos/real-proj' }] }), 'real-proj');
+  assert.equal(workspaceProjectName({ cwd: 'C:\\Users\\tb16p\\Desktop' }), '');
+  assert.equal(workspaceProjectName({ cwd: '/tmp/workspace' }), '');
+  assert.equal(workspaceProjectName({ cwd: 'D:\\plugins\\respire-antigravity' }), '');
+  assert.equal(workspaceProjectName({ cwd: 'C:\\' }), '');
+  assert.equal(workspaceProjectName({}), '');
+});
+
+test('recallActivity uses compact single-line Memory header in titles mode', () => {
+  const work = mkdtempSync(join(tmpdir(), 'respire-compact-'));
+  try {
+    const script = `
+      import assert from 'node:assert/strict';
+      import { recallActivity } from './scripts/activity.mjs';
+      const res = await recallActivity(
+        { id: 'compact-test', update: null },
+        '已召回标题',
+        [{ id: '12345678', title: 'Compact Title' }],
+        'Respire recalled title candidates.\\n- [0.60] Compact Title (id: 12345678, full_id: 12345678-0000-4000-8000-000000000001)',
+        '查询',
+        { mode: 'titles' },
+      );
+      const msg = res.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(msg.includes('Memory: 1 条候选\\n\\nRespire recalled title candidates.'));
+      assert.ok(!msg.includes('Memory: 1 条候选\\n- 12345678'));
+      assert.ok(msg.includes('<!-- Respire-Used:'));
+    `;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, HOME: work, USERPROFILE: work },
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test('isTaxonomyRoot identifies pure category roots', () => {

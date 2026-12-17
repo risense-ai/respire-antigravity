@@ -5,6 +5,42 @@ const SHORT_HEX = /^[\da-f]{8,32}$/i;
 const DEICTIC_RE = /刚才|刚刚|上面|前面|那个|这个|继续|对齐|按这个|同样|上一轮|之前那个/;
 const FILLER_RE = /(?:目前|请问|帮我|帮忙|麻烦|谢谢|分析一下|分析下|看一下|看下|查一下|查下|怎么回事|什么情况|有一个问题|有个问题|能不能|可以吗|告诉我|就是|也就是说|貌似|一下|请)/g;
 const TECH_TOKEN_RE = /[A-Za-z0-9_./:-]{3,}|[\u4e00-\u9fff]{2,6}/g;
+const GENERIC_WORKSPACE_NAMES = new Set([
+  'home', 'users', 'desktop', 'documents', 'downloads', 'workspace', 'workspaces',
+  'src', 'repos', 'repo', 'projects', 'project', 'tmp', 'temp', 'root', 'code', 'work', 'dev',
+  'respire-antigravity',
+]);
+
+function extractProjectBase(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  let candidate = raw.trim();
+  if (/^file:\/\//i.test(candidate)) {
+    try {
+      candidate = decodeURIComponent(new URL(candidate).pathname);
+    } catch {
+      return '';
+    }
+  }
+  const base = candidate.replace(/[\\/]+$/, '').split(/[\\/]/).pop()?.trim() || '';
+  if (!base || /^[A-Za-z]:$/.test(base) || base.startsWith('.')) return '';
+  if (GENERIC_WORKSPACE_NAMES.has(base.toLowerCase()) || containsSecret(base)) return '';
+  return base;
+}
+
+export function workspaceProjectName(event) {
+  const folders = Array.isArray(event?.workspaceFolders) ? event.workspaceFolders : [];
+  const candidates = [
+    event?.cwd,
+    event?.workspaceRoot,
+    event?.workspacePath,
+    ...folders.map(item => (typeof item === 'string' ? item : item?.path ?? item?.uri)),
+  ];
+  for (const item of candidates) {
+    const base = extractProjectBase(item);
+    if (base) return base;
+  }
+  return '';
+}
 
 export function createClient(options = {}) {
   return new RuntimeClient(options);
@@ -29,7 +65,7 @@ export function formatRuntimeError(error, client) {
   return `调用 Respire Runtime OpenAPI 失败（${code || status || 'unknown'}），请检查 Runtime 是否已启动。`;
 }
 
-export function cleanQuery(input, previousUserText = '') {
+export function cleanQuery(input, previousUserText = '', projectName = '') {
   const raw = typeof input === 'string' ? input.trim() : '';
   if (!raw) return '';
   let cleaned = raw
@@ -53,6 +89,16 @@ export function cleanQuery(input, previousUserText = '') {
       if (extras.length >= 4) break;
     }
     if (extras.length) cleaned = `${cleaned} ${extras.join(' ')}`.trim();
+  }
+  const proj = typeof projectName === 'string' ? projectName.trim() : '';
+  const hasProject = proj && (
+    /^[\x00-\x7f]+$/.test(proj)
+      ? new RegExp(`(?:^|[^A-Za-z0-9_-])${proj.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^A-Za-z0-9_-])`, 'i').test(cleaned)
+      : cleaned.toLowerCase().includes(proj.toLowerCase())
+  );
+  if (proj && !containsSecret(proj) && !hasProject &&
+      (isShortOrDeictic || !previousUserText?.trim())) {
+    cleaned = `${proj} ${cleaned}`.trim();
   }
   return cleaned;
 }

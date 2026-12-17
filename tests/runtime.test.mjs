@@ -315,7 +315,7 @@ test('hook injects REST recall titles in one system step', async t => {
   const { root, requests } = await fixture(t);
   const response = await hook(root, { invocationNum: 0, lastUserInput: 'project decisions', conversationId: 'recall' });
   assert.equal(response.injectSteps.length, 1);
-  assert.match(response.injectSteps[0].systemMessage.systemMessage, /Memory: 1 条标题/);
+  assert.match(response.injectSteps[0].systemMessage.systemMessage, /Memory: 1 条候选/);
   assert.match(response.injectSteps[0].systemMessage.systemMessage, /Project decisions/);
   assert.ok(requests.some(row => row.path === '/v1/memories/recall'));
 });

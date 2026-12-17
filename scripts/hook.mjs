@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { activityContext, completeUsage, recallActivity, statusCommand, statusReceipt, systemStep } from './activity.mjs';
 import { queueArchive } from './archive.mjs';
 import { save, secret } from './memory.mjs';
-import { cleanQuery, createClient, ensureReady, formatRuntimeError, formatTitleBlock, recallTitles } from './openapi.mjs';
+import { cleanQuery, createClient, ensureReady, formatRuntimeError, formatTitleBlock, recallTitles, workspaceProjectName } from './openapi.mjs';
 import { containsSecret } from './respire-runtime-client.mjs';
 import { Runtime } from './runtime.mjs';
 import { runUpdate, scheduleUpdateCheck, updateCommand } from './update.mjs';
@@ -16,8 +16,8 @@ const receipt = (action, text) => ({
   injectSteps: [systemStep('Respire · ' + action + '\n\n' + text)],
 });
 
-async function recall(client, rawQuery, context) {
-  const query = cleanQuery(rawQuery, context.previousUserText);
+async function recall(client, rawQuery, context, event) {
+  const query = cleanQuery(rawQuery, context.previousUserText, workspaceProjectName(event));
   const { off, hits } = await recallTitles(client, query, { limit: 5 });
   if (off) return recallActivity(context, '记忆已关闭', [], '', rawQuery);
   if (!hits.length) return recallActivity(context, '无命中', [], '', rawQuery);
@@ -105,7 +105,7 @@ async function handle(event) {
   }
   const client = createClient();
   try {
-    return await recall(client, input, context);
+    return await recall(client, input, context, event);
   } catch (error) {
     console.error('Respire OpenAPI recall:', error.code ?? error.name, error.status ?? null, error.message);
     return recallActivity(context, formatRuntimeError(error, client), [], '', input);
