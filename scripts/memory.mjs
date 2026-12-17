@@ -15,7 +15,7 @@ export async function entry(runtime, id) {
   return item;
 }
 
-export async function save(runtime, input, operation, { title: reviewedTitle, onVerified } = {}) {
+export async function save(runtime, input, operation, { title: reviewedTitle, exactRevision, onVerified } = {}) {
   const parentOption = input.match(/^\[parent=([\da-f-]+)\]\s*/i);
   const content = (parentOption ? input.slice(parentOption[0].length) : input).trim();
   if (!content) return '未写入，记忆正文为空。';
@@ -44,7 +44,10 @@ export async function save(runtime, input, operation, { title: reviewedTitle, on
   const title = reviewedTitle ?? Array.from(line.match(/^.{6,}?[。！？!?]/u)?.[0] ?? line).slice(0, 70).join('');
   let doc;
   try {
-    doc = await runtime.remember({ title, importance: 'important', parent_id: parent.id, content }, operation);
+    doc = await runtime.remember({
+      title, importance: 'important', parent_id: parent.id, content,
+      ...(exactRevision ? { exact_revision: exactRevision } : {}),
+    }, operation);
   } catch (error) {
     if (!error.writeUncertain) throw error;
     console.error('Respire write outcome unknown:', error.code ?? error.name, error.status ?? null, error.message);
