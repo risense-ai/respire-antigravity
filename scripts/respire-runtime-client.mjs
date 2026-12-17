@@ -197,9 +197,10 @@ export class RuntimeClient {
         } else {
           try { await response.body?.cancel(); } catch {}
         }
-        const code = (problem && typeof problem.code === 'string' && problem.code) || 'http_error';
-        const message = code === 'candidate_review_required' || code === 'index_pending'
-          ? `${code} (HTTP ${response.status})`
+        const problemCode = problem && typeof problem.code === 'string' ? problem.code : '';
+        const code = response.status === 422 && problemCode ? problemCode : 'http_error';
+        const message = problemCode === 'candidate_review_required' || problemCode === 'index_pending'
+          ? `${problemCode} (HTTP ${response.status})`
           : `Runtime returned HTTP ${response.status}`;
         throw new RuntimeError(code, message, response.status, problem);
       }
