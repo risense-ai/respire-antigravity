@@ -141,6 +141,7 @@ export async function recallTitles(client, query, { limit = 5 } = {}) {
   if (!res || typeof res !== 'object' || !Array.isArray(res.hits)) {
     throw new RuntimeError('invalid_response', 'Runtime recall returned malformed payload');
   }
+  const requestId = typeof res.request_id === 'string' && FULL_UUID.test(res.request_id) ? res.request_id : null;
   const rawHits = res.hits;
   const candidates = [];
   const seen = new Set();
@@ -166,7 +167,7 @@ export async function recallTitles(client, query, { limit = 5 } = {}) {
     const collision = candidates.filter(other => other.fullId.startsWith(short)).length > 1;
     return { ...item, id: collision ? item.fullId : short };
   });
-  return { off: false, hits };
+  return { off: false, hits, requestId };
 }
 
 export function formatTitleBlock(hits) {
@@ -216,4 +217,28 @@ export async function showMemory(client, id, shortIdCache = new Map()) {
     throw new Error('该记忆内容疑似包含敏感凭据，已拒绝输出。');
   }
   return item;
+}
+
+export async function chainMemory(client, id, depth = 3, shortIdCache = new Map()) {
+  const item = await showMemory(client, id, shortIdCache);
+  const clamped = Number.isInteger(depth) ? Math.max(1, Math.min(depth, 3)) : 3;
+  return client.request('GET', `/v1/memories/${encodeURIComponent(item.id)}/chain?depth=${clamped}`);
+}
+
+export async function markQueryLog(client, { request_id, ids, good, source = 'model', space_id } = {}) {
+  if (typeof request_id !== 'string' || !FULL_UUID.test(request_id)) {
+    throw new RuntimeError('invalid_arguments', 'Valid UUID request_id is required for query-log/mark');
+  }
+  if (!Array.isArray(ids) || !ids.length || ids.some(entry => typeof entry !== 'string' || !FULL_UUID.test(entry))) {
+    throw new RuntimeError('invalid_id', 'Full memory UUIDs are required for query-log/mark');
+  }
+  if (typeof good !== 'boolean') {
+    throw new RuntimeError('invalid_arguments', 'Boolean good flag is required for query-log/mark');
+  }
+  if (!['human', 'model', 'task_outcome'].includes(source)) {
+    throw new RuntimeError('invalid_arguments', 'Invalid feedback source');
+  }
+  return client.request('POST', '/v1/query-log/mark', {
+    request_id, ids, good, source, ...(space_id ? { space_id } : {}),
+  });
 }

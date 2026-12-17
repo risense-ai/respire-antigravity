@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createClient, formatRuntimeError, formatTitleBlock, recallTitles, showMemory } from './openapi.mjs';
+import { chainMemory, createClient, formatRuntimeError, formatTitleBlock, markQueryLog, recallTitles, showMemory } from './openapi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const manifestPath = path.resolve(__dirname, '..', 'plugin.json');
@@ -17,13 +17,21 @@ function readVersion() {
 
 const SERVER_VERSION = readVersion();
 const shortIdCache = new Map();
+const recallHistory = { lastRequestId: null, byShort: new Map(), byFull: new Map() };
 
-function cacheHits(hits) {
+function cacheHits(hits, requestId = null) {
+  recallHistory.lastRequestId = requestId;
   for (const hit of hits) {
     const prefix = hit.fullId.slice(0, 8).toLowerCase();
+    recallHistory.byFull.set(hit.fullId, requestId);
+    if (recallHistory.byFull.size > 500) {
+      const oldest = recallHistory.byFull.keys().next().value;
+      if (oldest !== undefined) recallHistory.byFull.delete(oldest);
+    }
     const existing = shortIdCache.get(prefix);
     if (existing && existing !== hit.fullId) {
       shortIdCache.set(prefix, 'AMBIGUOUS');
+      recallHistory.byShort.set(prefix, 'AMBIGUOUS');
       continue;
     }
     if (shortIdCache.size >= 500) {
@@ -31,6 +39,11 @@ function cacheHits(hits) {
       if (oldest !== undefined) shortIdCache.delete(oldest);
     }
     shortIdCache.set(prefix, hit.fullId);
+    recallHistory.byShort.set(prefix, { fullId: hit.fullId, requestId });
+    if (recallHistory.byShort.size > 500) {
+      const oldest = recallHistory.byShort.keys().next().value;
+      if (oldest !== undefined) recallHistory.byShort.delete(oldest);
+    }
   }
 }
 
@@ -74,6 +87,31 @@ const TOOLS = [
       required: ['id'],
     },
   },
+  {
+    name: 'respire_chain',
+    description: 'Traverse causal ancestor/descendant chain (depth 1-3) for a Respire memory.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Full memory UUID or 8-char short ID prefix.' },
+        depth: { type: 'integer', minimum: 1, maximum: 3, default: 3 },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'respire_query_log_mark',
+    description: 'Submit feedback (source: model) when request_id is non-null and a recalled memory body materially helped.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        request_id: { type: 'string', description: 'Recall request_id UUID (or "last" when unambiguous).' },
+        ids: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Full memory UUIDs or cached 8-char short IDs.' },
+        good: { type: 'boolean', description: 'True if recalled memories materially helped.' },
+      },
+      required: ['ids', 'good'],
+    },
+  },
 ];
 
 function send(msg) {
@@ -102,10 +140,10 @@ async function handleToolCall(name, args) {
     const rawLimit = Number(args?.limit ?? 8);
     const limit = Number.isInteger(rawLimit) ? Math.max(1, Math.min(rawLimit, 20)) : 8;
     try {
-      const { off, hits } = await recallTitles(client, query, { limit });
+      const { off, hits, requestId } = await recallTitles(client, query, { limit });
       if (off) return toolResult('Respire 记忆库当前处于关闭模式（workspace_mode=off）。');
       if (!hits.length) return toolResult('未命中相关记忆，可换 2–3 组具体关键词重试。');
-      cacheHits(hits);
+      cacheHits(hits, requestId ?? null);
       return toolResult(formatTitleBlock(hits));
     } catch (error) {
       return toolResult(formatRuntimeError(error, client), true);
@@ -118,6 +156,53 @@ async function handleToolCall(name, args) {
       const item = await showMemory(client, id, shortIdCache);
       const header = `[${item.id.slice(0, 8)}] ${item.title} (full_id: ${item.id})`;
       return toolResult(`${header}\n\n${item.content}`);
+    } catch (error) {
+      const msg = error?.name === 'RuntimeError' ? formatRuntimeError(error, client) : error.message;
+      return toolResult(msg, true);
+    }
+  }
+  if (name === 'respire_chain') {
+    const id = typeof args?.id === 'string' ? args.id.trim() : '';
+    if (!id) return toolResult('记忆 ID 不能为空，请传入 full_id 或 8 位短 ID。', true);
+    try {
+      const chain = await chainMemory(client, id, args?.depth ?? 3, shortIdCache);
+      return toolResult(JSON.stringify(chain));
+    } catch (error) {
+      const msg = error?.name === 'RuntimeError' ? formatRuntimeError(error, client) : error.message;
+      return toolResult(msg, true);
+    }
+  }
+  if (name === 'respire_query_log_mark') {
+    try {
+      const rawIds = Array.isArray(args?.ids) ? args.ids : [];
+      const matchedReqs = new Set();
+      let matchedNull = false;
+      const fullIds = rawIds.map(raw => {
+        if (typeof raw !== 'string') return raw;
+        const key = raw.trim().toLowerCase();
+        const entry = recallHistory.byShort.get(key);
+        if (entry === 'AMBIGUOUS') throw new Error(`短 ID ${raw} 存在前缀碰撞，请改传完整 full_id。`);
+        if (entry && typeof entry === 'object') {
+          if (entry.requestId) matchedReqs.add(entry.requestId);
+          else matchedNull = true;
+          return entry.fullId;
+        }
+        if (recallHistory.byFull.has(raw)) {
+          const req = recallHistory.byFull.get(raw);
+          if (req) matchedReqs.add(req);
+          else matchedNull = true;
+        }
+        return raw;
+      });
+      let reqId = typeof args?.request_id === 'string' ? args.request_id.trim() : '';
+      if (!reqId || reqId === 'last' || reqId === 'current') {
+        if (matchedReqs.size > 1) throw new Error('多个 recall 批次的记忆请显式提供 request_id。');
+        if (matchedNull) throw new Error('该次 recall 的 request_id 为 null，禁止提交 query-log/mark。');
+        reqId = matchedReqs.size === 1 ? [...matchedReqs][0] : (recallHistory.lastRequestId || '');
+      }
+      if (!reqId) throw new Error('缺少非空 request_id，禁止提交 query-log/mark。');
+      const res = await markQueryLog(client, { request_id: reqId, ids: fullIds, good: args?.good, source: 'model' });
+      return toolResult(JSON.stringify(res));
     } catch (error) {
       const msg = error?.name === 'RuntimeError' ? formatRuntimeError(error, client) : error.message;
       return toolResult(msg, true);

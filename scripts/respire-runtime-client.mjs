@@ -25,11 +25,12 @@ export function containsSecret(value) {
 }
 
 export class RuntimeError extends Error {
-  constructor(code, message, status = null) {
+  constructor(code, message, status = null, problem = null) {
     super(message);
     this.name = 'RuntimeError';
     this.code = code;
     this.status = status;
+    this.problem = problem;
   }
 }
 
@@ -190,10 +191,18 @@ export class RuntimeClient {
       response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'manual', signal });
       if (!response.ok) {
-        const error = new RuntimeError('http_error', `Runtime returned HTTP ${response.status}`, response.status);
-        try { await response.body?.cancel(); }
-        catch (cause) { error.cause = cause; }
-        throw error;
+        let problem = null;
+        if ((response.status === 422 || response.status === 503) && (response.headers?.get('content-type') || '').includes('json')) {
+          try { problem = await response.json(); } catch { problem = null; }
+        } else {
+          try { await response.body?.cancel(); } catch {}
+        }
+        const problemCode = problem && typeof problem.code === 'string' ? problem.code : '';
+        const code = response.status === 422 && problemCode ? problemCode : 'http_error';
+        const message = problemCode === 'candidate_review_required' || problemCode === 'index_pending'
+          ? `${problemCode} (HTTP ${response.status})`
+          : `Runtime returned HTTP ${response.status}`;
+        throw new RuntimeError(code, message, response.status, problem);
       }
       if (response.status === 204) return null;
       return await response.json();

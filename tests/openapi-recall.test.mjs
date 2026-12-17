@@ -260,7 +260,7 @@ test('mcp-server serves respire_recall, respire_show, and explicit Runtime-down 
     await waitFor(4);
 
     assert.equal(replies[0].result.serverInfo.name, 'respire-memory');
-    assert.deepEqual(replies[1].result.tools.map(t => t.name), ['respire_recall', 'respire_show']);
+    assert.deepEqual(replies[1].result.tools.map(t => t.name), ['respire_recall', 'respire_show', 'respire_chain', 'respire_query_log_mark']);
     assert.ok(replies[2].result.content[0].text.includes('MCP 测试标题'), JSON.stringify(replies[2]));
     assert.ok(replies[3].result.content[0].text.includes('MCP 测试正文'), JSON.stringify(replies[3]));
 
@@ -273,5 +273,47 @@ test('mcp-server serves respire_recall, respire_show, and explicit Runtime-down 
     child.kill();
     await mock.close().catch(() => {});
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('chainMemory and markQueryLog route and validate M18 payloads', async () => {
+  const reqId = '11111111-1111-4111-8111-111111111111';
+  const memId = '22222222-2222-4222-8222-222222222222';
+  const { chainMemory, markQueryLog, createClient } = await import('../scripts/openapi.mjs');
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+    calls.push({ method: req.method, url: req.url, body });
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/v1/health') {
+      return res.end(JSON.stringify({ status: 'ready', instance_id: 'i1', account_id: 'a1', generation: 1, capabilities: [] }));
+    }
+    if (req.url === `/v1/memories/${memId}`) {
+      return res.end(JSON.stringify({ id: memId, title: 't', content: 'c' }));
+    }
+    if (req.url === `/v1/memories/${memId}/chain?depth=3`) {
+      return res.end(JSON.stringify({ root: memId, nodes: [] }));
+    }
+    if (req.url === '/v1/query-log/mark') {
+      return res.end(JSON.stringify({ ok: true }));
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = server.address();
+    const client = createClient({ url: `http://127.0.0.1:${addr.port}`, token: 't' });
+    const chain = await chainMemory(client, memId, 3);
+    assert.equal(chain.root, memId);
+    await markQueryLog(client, { request_id: reqId, ids: [memId], good: true });
+    const markCall = calls.find(c => c.url === '/v1/query-log/mark');
+    assert.equal(markCall.body.request_id, reqId);
+    assert.equal(markCall.body.source, 'model');
+    await assert.rejects(markQueryLog(client, { request_id: 'last', ids: [memId], good: true }), e => e.code === 'invalid_arguments');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
