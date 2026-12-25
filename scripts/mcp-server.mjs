@@ -12,7 +12,7 @@ function readVersion() {
     const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (typeof raw?.version === 'string' && raw.version.trim()) return raw.version.trim();
   } catch {}
-  return '0.3.7';
+  return '0.3.8';
 }
 
 const SERVER_VERSION = readVersion();
