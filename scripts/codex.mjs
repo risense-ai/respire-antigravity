@@ -1,24 +1,28 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 
+const isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile() === true
+
 export function resolveCodexExecutable(env = process.env) {
-  if (typeof env.RESPIRE_CODEX_PATH !== 'string') return null
-  const raw = env.RESPIRE_CODEX_PATH.trim()
-  if (!raw || ['0', 'false', 'off'].includes(raw.toLowerCase())) return null
-  if (!['auto', '1', 'true'].includes(raw.toLowerCase())) {
-    if (!isAbsolute(raw)) throw new Error('RESPIRE_CODEX_PATH must be an absolute executable path or "auto"')
+  const raw = typeof env.RESPIRE_CODEX_PATH === 'string' ? env.RESPIRE_CODEX_PATH.trim() : ''
+  const lower = raw.toLowerCase()
+  if (['0', 'false', 'off', 'none', 'disabled'].includes(lower)) return null
+  if (raw && !['auto', '1', 'true'].includes(lower)) {
+    if (!isAbsolute(raw)) throw new Error('RESPIRE_CODEX_PATH must be an absolute executable path or "auto" (or "off" to disable)')
     return raw
   }
   const runtimePath = typeof env.CODEX_APP_RUNTIME_CLI_PATH === 'string' ? env.CODEX_APP_RUNTIME_CLI_PATH.trim() : ''
-  if (isAbsolute(runtimePath) && existsSync(runtimePath)) return runtimePath
+  if (isAbsolute(runtimePath) && isFile(runtimePath)) return runtimePath
   const windows = process.platform === 'win32'
-  for (const directory of (env.PATH || '').split(delimiter)) {
+  for (const entry of (env.PATH || '').split(delimiter)) {
+    const directory = entry.trim()
+    if (!directory || !isAbsolute(directory)) continue
     for (const name of windows ? ['codex.exe', 'codex.cmd', 'codex'] : ['codex']) {
       const candidate = join(directory, name)
-      if (isAbsolute(candidate) && existsSync(candidate)) return candidate
+      if (isFile(candidate)) return candidate
     }
   }
   if (windows) {
@@ -28,7 +32,7 @@ export function resolveCodexExecutable(env = process.env) {
       if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) throw error
     }
     const configuredPath = config?.match(/^\s*CODEX_CLI_PATH\s*=\s*['"]([^'"]+)['"]/m)?.[1]
-    if (configuredPath && isAbsolute(configuredPath) && existsSync(configuredPath)) return configuredPath
+    if (configuredPath && isAbsolute(configuredPath) && isFile(configuredPath)) return configuredPath
   }
   return null
 }

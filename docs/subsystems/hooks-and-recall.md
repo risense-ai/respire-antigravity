@@ -15,7 +15,7 @@ Handles Antigravity lifecycle hooks (`SessionStart`, `PreInvocation`, `PostInvoc
 - [scripts/memory.mjs](../../scripts/memory.mjs) — validates memory IDs, filters secrets, and verifies candidate/parent rules on save.
 - [scripts/runtime.mjs](../../scripts/runtime.mjs) — pins the Runtime scope and retrieves receipts after uncertain writes.
 - [scripts/respire-runtime-client.mjs](../../scripts/respire-runtime-client.mjs) — vendored dependency-free Runtime HTTP client from `respire/packages/plugin-runtime-clients/js`, covering discovery, Bearer authentication, and guarded `/v1` requests.
-- [scripts/archive.mjs](../../scripts/archive.mjs) and [scripts/codex.mjs](../../scripts/codex.mjs) — detached background review runner on `Stop`.
+- [scripts/archive.mjs](../../scripts/archive.mjs) and [scripts/codex.mjs](../../scripts/codex.mjs) — automatically discover a local Codex CLI and run detached background review on `Stop` by default. Set `RESPIRE_CODEX_PATH=off` to opt out.
 
 ## Key invariants
 

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { Runtime } from '../scripts/runtime.mjs';
 import { entry, save, secret } from '../scripts/memory.mjs';
 import { resolveCodexExecutable } from '../scripts/codex.mjs';
@@ -123,20 +123,31 @@ test('save checks policy over HTTP, sends guarded JSON, and verifies read-back',
     .map(row => row.path), ['/v1/prompt', '/v1/agent-config', '/v1/taxonomy']);
 });
 
-test('Codex resolution honors explicit opt-in, overrides, auto discovery and Windows config', async t => {
+test('Codex resolution defaults to auto discovery and honors Windows config, overrides and opt-out', async t => {
   const { root } = await fixture(t);
   const executable = join(root, process.platform === 'win32' ? 'codex.exe' : 'codex');
   await writeFile(executable, 'fixture');
   const env = { CODEX_HOME: root, PATH: '' };
   await writeFile(join(root, 'config.toml'), '  CODEX_CLI_PATH = \'' + executable + '\'\n');
-  assert.equal(resolveCodexExecutable(env), null);
-  assert.equal(resolveCodexExecutable({ ...env, PATH: root }), null);
-  assert.equal(resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: 'auto' }), process.platform === 'win32' ? executable : null);
-  assert.equal(resolveCodexExecutable({ ...env, PATH: root, RESPIRE_CODEX_PATH: 'AUTO' }), executable);
-  assert.equal(resolveCodexExecutable({ ...env, CODEX_APP_RUNTIME_CLI_PATH: ' ' + executable + ' ', RESPIRE_CODEX_PATH: '1' }), executable);
-  assert.equal(resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: ' ' + executable + ' ' }), executable);
-  for (const disabled of ['', ' ', '0', 'false', ' OFF ']) {
-    assert.equal(resolveCodexExecutable({ ...env, PATH: root, RESPIRE_CODEX_PATH: disabled }), null);
+  assert.equal(resolveCodexExecutable(env), process.platform === 'win32' ? executable : null);
+  const missing = join(root, 'missing');
+  const emptyHome = join(root, 'empty');
+  await mkdir(emptyHome);
+  const onPath = { CODEX_HOME: emptyHome, PATH: root };
+  assert.equal(resolveCodexExecutable(onPath), executable);
+  for (const setting of ['', ' ', 'auto', 'AUTO', '1', 'true']) {
+    assert.equal(resolveCodexExecutable({ ...onPath, RESPIRE_CODEX_PATH: setting }), executable);
+  }
+  assert.equal(resolveCodexExecutable({ ...onPath, PATH: '.' + delimiter + missing }), null);
+  assert.equal(resolveCodexExecutable({ ...onPath, PATH: '.' + delimiter + root }), executable);
+  await mkdir(join(emptyHome, process.platform === 'win32' ? 'codex.exe' : 'codex'));
+  assert.equal(resolveCodexExecutable({ ...onPath, PATH: emptyHome }), null);
+  assert.equal(resolveCodexExecutable({ ...onPath, PATH: ' ' + root + ' ' }), executable);
+  const isolated = { CODEX_HOME: emptyHome, PATH: '' };
+  assert.equal(resolveCodexExecutable({ ...isolated, CODEX_APP_RUNTIME_CLI_PATH: ' ' + executable + ' ' }), executable);
+  assert.equal(resolveCodexExecutable({ ...isolated, RESPIRE_CODEX_PATH: ' ' + executable + ' ' }), executable);
+  for (const disabled of ['0', 'false', ' FALSE ', ' OFF ', 'none', 'disabled']) {
+    assert.equal(resolveCodexExecutable({ ...onPath, CODEX_APP_RUNTIME_CLI_PATH: executable, RESPIRE_CODEX_PATH: disabled }), null);
   }
   assert.throws(() => resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: './codex' }),
     /RESPIRE_CODEX_PATH must be an absolute executable path or "auto"/);
