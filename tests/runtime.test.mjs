@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { Runtime } from '../scripts/runtime.mjs';
 import { entry, save, secret } from '../scripts/memory.mjs';
+import { resolveCodexExecutable } from '../scripts/codex.mjs';
 
 const parentId = '12345678-1234-1234-1234-123456789abc';
 const memoryId = 'abcdef01-1234-1234-1234-123456789abc';
@@ -32,20 +33,22 @@ async function fixture(t, options = {}) {
     };
     if (request.url === '/v1/health') return reply(health, options.healthStatus ?? 200);
     if (request.headers.authorization !== 'Bearer fixture-credential') return reply({}, 401);
-    switch (request.url) {
+    switch (new URL(request.url, 'http://fixture').pathname) {
       case '/v1/prompt': return reply({ instructions: 'Review policy, candidates, and parent before writing.' });
       case '/v1/agent-config': return reply(options.config ?? {}, options.configStatus ?? 200);
       case '/v1/taxonomy': return reply({ categories: [{ id: parentId, title: parent.title }] });
       case '/v1/memories/recall': return reply({ hits: [{ memory: parent, score: 0.9 }] });
-      case '/v1/memories/candidates': return reply({ merge: options.merge ?? [], parent: [] });
+      case '/v1/memories/candidates': return reply({ merge: options.merge ?? [], parent: [], ...options.review });
       case '/v1/memories':
         if (options.writeStatus && options.writeStatus < 500) return reply({}, options.writeStatus);
-        stored = { ...payload, ...body, id: memoryId };
+        stored = body.importance === 'trivial'
+          ? { ...body, id: memoryId, title: 'Daily diary', content: 'Daily diary\n' + body.content }
+          : { ...payload, ...body, id: memoryId };
         if (options.writeStatus) return reply({}, options.writeStatus);
         if (options.dropWrite) return request.socket.destroy();
         if (options.stallWrite) return;
         return reply(stored, 201);
-      case '/v1/memories/' + parentId: return reply(parent);
+      case '/v1/memories/' + parentId: return reply({ ...parent, ...options.parent });
       case '/v1/memories/' + memoryId: return reply(stored ?? { ...payload, id: memoryId });
       default:
         if (request.url.startsWith('/v1/memories/resolve?')) return reply({ id: parentId });
@@ -118,6 +121,69 @@ test('save checks policy over HTTP, sends guarded JSON, and verifies read-back',
     expected_scope: runtime.scope });
   assert.deepEqual(requests.filter(row => ['/v1/prompt', '/v1/agent-config', '/v1/taxonomy'].includes(row.path))
     .map(row => row.path), ['/v1/prompt', '/v1/agent-config', '/v1/taxonomy']);
+});
+
+test('Codex resolution honors explicit opt-in, overrides, auto discovery and Windows config', async t => {
+  const { root } = await fixture(t);
+  const executable = join(root, process.platform === 'win32' ? 'codex.exe' : 'codex');
+  await writeFile(executable, 'fixture');
+  const env = { CODEX_HOME: root, PATH: '' };
+  await writeFile(join(root, 'config.toml'), '  CODEX_CLI_PATH = \'' + executable + '\'\n');
+  assert.equal(resolveCodexExecutable(env), null);
+  assert.equal(resolveCodexExecutable({ ...env, PATH: root }), null);
+  assert.equal(resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: 'auto' }), process.platform === 'win32' ? executable : null);
+  assert.equal(resolveCodexExecutable({ ...env, PATH: root, RESPIRE_CODEX_PATH: 'AUTO' }), executable);
+  assert.equal(resolveCodexExecutable({ ...env, CODEX_APP_RUNTIME_CLI_PATH: ' ' + executable + ' ', RESPIRE_CODEX_PATH: '1' }), executable);
+  assert.equal(resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: ' ' + executable + ' ' }), executable);
+  for (const disabled of ['', ' ', '0', 'false', ' OFF ']) {
+    assert.equal(resolveCodexExecutable({ ...env, PATH: root, RESPIRE_CODEX_PATH: disabled }), null);
+  }
+  assert.throws(() => resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: './codex' }),
+    /RESPIRE_CODEX_PATH must be an absolute executable path or "auto"/);
+  assert.equal(resolveCodexExecutable({ ...env, RESPIRE_CODEX_PATH: 'true', CODEX_APP_RUNTIME_CLI_PATH: join(root, 'missing') }),
+    process.platform === 'win32' ? executable : null);
+});
+
+for (const score of [0.52, 0.75, 0.82, undefined]) {
+  test('save distinguishes broad and near-duplicate candidates: ' + score, async t => {
+    const { runtime, requests } = await fixture(t, { merge: [{ entry: { id: parentId }, score }] });
+    const result = await save(runtime, '[parent=' + parentId + '] ' + content, 'similarity');
+    assert.match(result, score < 0.75 ? /已写入并回读核验/ : /相似记忆需要人工选择/);
+    assert.equal(requests.filter(row => row.path === '/v1/memories').length, score < 0.75 ? 1 : 0);
+    assert.ok(requests.some(row => row.path === '/v1/memories/' + parentId));
+  });
+}
+
+test('save forwards candidate review sessions and tokens', async t => {
+  const { runtime, requests } = await fixture(t, { merge: [{ entry: { id: parentId }, score: 0.52 }],
+    review: { review_session: ' session /+ ', review_token: 'fixture-review' } });
+  assert.match(await save(runtime, '[parent=' + parentId + '] ' + content, 'review'), /已写入并回读核验/);
+  assert.ok(requests.some(row => row.path === '/v1/memories/' + parentId + '?review_session=session%20%2F%2B'));
+  assert.equal(requests.find(row => row.path === '/v1/memories').body.review_token, 'fixture-review');
+});
+
+test('trivial save writes a daily diary without a title, parent or taxonomy', async t => {
+  const { runtime, requests } = await fixture(t);
+  const verified = [];
+  assert.match(await save(runtime, content, 'diary', { importance: 'trivial', onVerified: id => verified.push(id) }),
+    /已写入并回读核验/);
+  assert.deepEqual(verified, [memoryId]);
+  assert.deepEqual(requests.find(row => row.path === '/v1/memories').body, { content, importance: 'trivial',
+    operation_id: 'diary', idempotency_key: 'diary', expected_scope: runtime.scope });
+  assert.ok(!requests.some(row => ['/v1/taxonomy', '/v1/memories/candidates'].includes(row.path)));
+});
+
+test('trivial saves enforce account policy and preserve uncertain-write handling', async t => {
+  const options = { config: { readonly: true }, dropWrite: true, receiptStatus: 404 };
+  const { runtime, requests } = await fixture(t, options);
+  assert.match(await save(runtime, content, 'diary-policy', { importance: 'trivial' }), /未允许写入/);
+  assert.ok(!requests.some(row => row.method === 'POST'));
+  options.config = {};
+  const verified = [];
+  assert.match(await save(runtime, content, 'diary-uncertain', { importance: 'trivial',
+    onVerified: id => verified.push(id) }), /写入结果未知/);
+  assert.deepEqual(verified, []);
+  assert.equal(requests.filter(row => row.path === '/v1/memories').length, 1);
 });
 
 for (const config of [{ readonly: true }, { memory_off: true }]) {
@@ -329,7 +395,7 @@ test('hook honors workspace off without recalling', async t => {
 });
 
 // Exercise the private archive worker with real save logic and an in-process Codex connection.
-async function archiveReview(runtime, afterFirst) {
+async function archiveReview(runtime, afterFirst, workflow) {
   const source = await readFile(new URL('../scripts/archive.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('async function review(');
   const end = source.indexOf('\nasync function report(', start);
@@ -346,14 +412,18 @@ async function archiveReview(runtime, afterFirst) {
       const call = arguments_ => handlers.onRequest({ method: 'item/tool/call', params: {
         threadId: 'archive-test', tool: 'respire_memory', arguments: arguments_,
       } });
-      for (const action of ['policy', 'recall', 'show', 'taxonomy']) {
-        const result = await call({ action, query: 'project decisions', id: parentId });
-        assert.equal(result.success, true);
+      if (workflow) {
+        await workflow(call, replies);
+      } else {
+        for (const action of ['policy', 'recall', 'show', 'taxonomy']) {
+          const result = await call({ action, query: 'project decisions', id: parentId });
+          assert.equal(result.success, true);
+        }
+        const write = { action: 'remember', title: content, content, parent: parentId };
+        replies.push(await call(write));
+        await afterFirst();
+        replies.push(await call(write));
       }
-      const write = { action: 'remember', title: content, content, parent: parentId };
-      replies.push(await call(write));
-      await afterFirst();
-      replies.push(await call(write));
       handlers.onNotification({ method: 'turn/completed', params: {
         threadId: 'archive-test', turn: { status: 'completed' },
       } });
@@ -367,6 +437,67 @@ async function archiveReview(runtime, afterFirst) {
   const status = await review({ key: 'archive-test', input: content, evidence: [] }, runtime, saved);
   return { status, replies, saved };
 }
+
+test('archive writes a trivial daily diary after policy and recall without a title or parent', async t => {
+  const { runtime, requests } = await fixture(t);
+  const { status, replies, saved } = await archiveReview(runtime, undefined, async (call, replies) => {
+    const write = { action: 'remember', importance: 'trivial', content };
+    assert.equal((await call(write)).success, false);
+    assert.equal((await call({ action: 'policy' })).success, true);
+    assert.equal((await call(write)).success, false);
+    assert.equal((await call({ action: 'recall', query: 'project decisions' })).success, true);
+    assert.equal((await call({ action: 'show', id: parentId })).success, true);
+    replies.push(await call(write));
+    replies.push(await call(write));
+  });
+  assert.equal(status, 'stored');
+  assert.equal(saved.length, 1);
+  assert.match(JSON.parse(replies[0].contentItems[0].text), /已写入并回读核验/);
+  assert.deepEqual(JSON.parse(replies[1].contentItems[0].text), { status: 'verified', id: memoryId });
+  const writes = requests.filter(row => row.path === '/v1/memories');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].body, { content, importance: 'trivial', operation_id: saved[0].operation,
+    idempotency_key: saved[0].operation, expected_scope: runtime.scope });
+  assert.ok(!requests.some(row => ['/v1/taxonomy', '/v1/memories/candidates'].includes(row.path)));
+});
+
+test('archive compacts candidates, filters secrets, avoids duplicate sessions and omits exact_revision', async t => {
+  const { runtime, requests } = await fixture(t, {
+    merge: [
+      { score: 0.82, entry: { id: parentId, title: 'Related decision', parent_id: null, content: 'x'.repeat(300), evidence: { record_revision: 'rev-1' } } },
+      { score: 0.90, entry: { id: memoryId, title: 'token=private-secret', parent_id: null, content: 'hidden' } },
+    ],
+    parent: { evidence: { record_revision: 'rev-1' } },
+    review: {
+      parent: [{ score: 0.55, entry: { id: parentId, title: 'Parent candidate', parent_id: null, content: 'safe parent' } }],
+      review_token: 'archive-review', review_session: 'archive/session', truncated: true, total_candidates: 12, next_cursor: 'page-2',
+    },
+  });
+  const { status } = await archiveReview(runtime, undefined, async call => {
+    for (const action of ['policy', 'recall', 'taxonomy']) {
+      assert.equal((await call({ action, query: 'project decisions' })).success, true);
+    }
+    const candidates = JSON.parse((await call({ action: 'candidates', content, limit: 20, cursor: 'page-1' })).contentItems[0].text);
+    assert.deepEqual(candidates, {
+      merge: [{ id: parentId, title: 'Related decision', parent_id: null, score: 0.82, expected_revision: 'rev-1', preview: 'x'.repeat(240) }],
+      parent: [{ id: parentId, title: 'Parent candidate', parent_id: null, score: 0.55, expected_revision: null, preview: 'safe parent' }],
+      review_token: 'archive-review', review_session: 'archive/session', truncated: true, total_candidates: 12, next_cursor: 'page-2',
+    });
+    const shown = await call({ action: 'show', id: parentId, review_session: candidates.review_session });
+    assert.equal(JSON.parse(shown.contentItems[0].text).expected_revision, 'rev-1');
+    const result = await call({ action: 'remember', content, title: content, parent: parentId,
+      exact_revision: 'legacy-rev', review_token: candidates.review_token });
+    assert.equal(result.success, true, result.contentItems[0].text);
+  });
+  assert.equal(status, 'stored');
+  const candidateCalls = requests.filter(row => row.path === '/v1/memories/candidates');
+  assert.equal(candidateCalls.length, 1);
+  assert.deepEqual(candidateCalls[0].body, { content, limit: 20, cursor: 'page-1' });
+  assert.ok(requests.some(row => row.path === '/v1/memories/' + parentId + '?review_session=archive%2Fsession'));
+  const writeBody = requests.find(row => row.path === '/v1/memories').body;
+  assert.equal(writeBody.review_token, 'archive-review');
+  assert.equal(Object.hasOwn(writeBody, 'exact_revision'), false);
+});
 
 for (const rejection of ['scope_mismatch', 'contains_secret', 'invalid_target', 'auth_required', 400, 401, 403, 422]) {
   test('archive allows a corrected write after ' + rejection, async t => {

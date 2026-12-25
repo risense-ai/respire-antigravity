@@ -19,7 +19,7 @@ export function containsSecret(value) {
   if (Array.isArray(value)) return value.some(containsSecret);
   if (value && typeof value === 'object') {
     return Object.entries(value).some(([key, item]) =>
-      (SECRET_KEY.test(key) && item !== null && item !== '') || containsSecret(item));
+      (key !== 'review_token' && SECRET_KEY.test(key) && item !== null && item !== '') || containsSecret(item));
   }
   return false;
 }
