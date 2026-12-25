@@ -1,14 +1,46 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
+
+export function resolveCodexExecutable(env = process.env) {
+  if (typeof env.RESPIRE_CODEX_PATH !== 'string') return null
+  const raw = env.RESPIRE_CODEX_PATH.trim()
+  if (!raw || ['0', 'false', 'off'].includes(raw.toLowerCase())) return null
+  if (!['auto', '1', 'true'].includes(raw.toLowerCase())) {
+    if (!isAbsolute(raw)) throw new Error('RESPIRE_CODEX_PATH must be an absolute executable path or "auto"')
+    return raw
+  }
+  const runtimePath = typeof env.CODEX_APP_RUNTIME_CLI_PATH === 'string' ? env.CODEX_APP_RUNTIME_CLI_PATH.trim() : ''
+  if (isAbsolute(runtimePath) && existsSync(runtimePath)) return runtimePath
+  const windows = process.platform === 'win32'
+  for (const directory of (env.PATH || '').split(delimiter)) {
+    for (const name of windows ? ['codex.exe', 'codex.cmd', 'codex'] : ['codex']) {
+      const candidate = join(directory, name)
+      if (isAbsolute(candidate) && existsSync(candidate)) return candidate
+    }
+  }
+  if (windows) {
+    let config
+    try { config = readFileSync(join(env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml'), 'utf8') }
+    catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) throw error
+    }
+    const configuredPath = config?.match(/^\s*CODEX_CLI_PATH\s*=\s*['"]([^'"]+)['"]/m)?.[1]
+    if (configuredPath && isAbsolute(configuredPath) && existsSync(configuredPath)) return configuredPath
+  }
+  return null
+}
 
 export function connectCodex({ cwd, signal, onRequest, onNotification, spawnProcess = spawn } = {}) {
-  const executable = process.env.RESPIRE_CODEX_PATH || process.env.CODEX_APP_RUNTIME_CLI_PATH || 'codex'
+  const executable = resolveCodexExecutable() || 'codex'
   const args = ['app-server', '--stdio', '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'mcp_servers={}', '-c', 'web_search="disabled"']
   const windows = process.platform === 'win32'
   // Only constant startup arguments go through cmd; conversation data uses JSON stdin.
-  const wrapper = windows && executable === 'codex'
+  const wrapper = windows && (executable === 'codex' || /\.(?:cmd|bat)$/i.test(executable))
   const child = spawnProcess(wrapper ? (process.env.ComSpec || 'cmd.exe') : executable,
-    wrapper ? ['/d', '/s', '/c', 'codex', ...args] : args,
+    wrapper ? ['/d', '/s', '/c', executable, ...args] : args,
     { cwd, windowsHide: true, detached: !windows, stdio: ['pipe', 'pipe', 'pipe'] })
   const pending = new Map()
   let sequence = 0

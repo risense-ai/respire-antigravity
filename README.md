@@ -34,7 +34,7 @@ Enter `/respire-update` on its own to check GitHub Releases and update the plugi
 
 ## Background memory review
 
-To enable background review, set `RESPIRE_CODEX_PATH` to the absolute path of a compatible Codex executable and restart Antigravity. Use a Codex installation that can run `app-server` with your existing account and configuration. When enabled, the completed turn's user text and available response evidence are sent to the provider configured in Codex for review. Leave the variable unset to keep background review off.
+To enable background review, set `RESPIRE_CODEX_PATH` to the absolute path of a compatible Codex executable (or `auto` to discover an installed local Codex CLI) and restart Antigravity. Use a Codex installation that can run `app-server` with your existing account and configuration. When enabled, the completed turn's user text and available response evidence are sent to the provider configured in Codex for review. Leave the variable unset to keep background review off.
 
 The Antigravity Stop hook hands off eligible turns to a separate process and returns before review. Codex opens an ephemeral thread with a restricted memory tool. The tool uses the local Respire Runtime HTTP API and checks matching records, the selected parent and the written entry. Normal chat stays in Antigravity. Background review will leave a fact pending if the existing entry needs an update or a suitable parent cannot be established.
 
