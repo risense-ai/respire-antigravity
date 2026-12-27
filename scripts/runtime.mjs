@@ -1,5 +1,7 @@
 import { RuntimeClient } from './respire-runtime-client.mjs';
 
+export const PRE_COMMIT_503_PHASES = new Set(['queue_timeout', 'queue_full', 'store_not_ready', 'check_timeout']);
+
 export class Runtime extends RuntimeClient {
   async bind() {
     await this.connect();
@@ -28,6 +30,12 @@ export class Runtime extends RuntimeClient {
       const body = { ...payload, operation_id: operation, idempotency_key: operation, expected_scope: this.scope };
       return await (method === 'POST' ? this.write(body) : this.request(method, path, body));
     } catch (error) {
+      if (error.status === 503 && (PRE_COMMIT_503_PHASES.has(error.problem?.phase) ||
+          error.code === 'index_pending' || error.problem?.code === 'index_pending')) {
+        error.serverPhase = error.problem?.phase ?? (error.problem?.code === 'index_pending' ? 'index_pending' : error.code);
+        error.writeUncertain = false;
+        throw error;
+      }
       if (!error.writeSubmitted || (!['timeout', 'transport_error', 'aborted', 'invalid_json'].includes(error.code) &&
           !(error.code === 'http_error' && (error.status === 409 || (error.status >= 500 && error.status < 600))))) throw error;
       console.error('Respire write response unavailable:', error.code, error.status ?? null);

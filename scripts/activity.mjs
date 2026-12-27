@@ -60,8 +60,8 @@ async function previous(event, rows, current) {
         save = archived.status === 'stored' && !count ? '写入或回读结果待确认'
           : (archiveStates.get(archived.status) ?? '后台结果未知') + (count ? ' · ' + count + ' 条已回读' : '');
         if (archived.status === 'stored' && archived.pending_important === true) save += '（另有长期项待审查）';
-        const reason = archived.reason || archived.error;
-        if (['pending', 'failed'].includes(archived.status) && typeof reason === 'string' &&
+        const reason = archived.reason || archived.error || archived.server_phase;
+        if (['pending', 'failed', 'unconfirmed'].includes(archived.status) && typeof reason === 'string' &&
             /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(reason)) save += ' · ' + reason;
       } else {
         const explicit = await load('operations', id);

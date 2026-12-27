@@ -9,7 +9,7 @@ import { createArchiveBridge } from './archive-bridge.mjs';
 import { statusCommand } from './activity.mjs';
 import { entry, save, secret, updateMemory } from './memory.mjs';
 import { containsSecret } from './respire-runtime-client.mjs';
-import { Runtime } from './runtime.mjs';
+import { PRE_COMMIT_503_PHASES, Runtime } from './runtime.mjs';
 import { updateCommand } from './update.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -88,6 +88,7 @@ export const instructions = [
 export async function review(job, runtime, saved, options = {}) {
   let uncertain = false, pending = false, lastReason, trivialWritten = false, reviewBlocked = false;
   let activeWrite, toolCalls = 0;
+  let lastHttpStatus, lastServerPhase;
   const MAX_TOOL_CALLS = 32;
   const signal = options.signal ?? AbortSignal.timeout(240000);
   const read = new Set();
@@ -104,6 +105,12 @@ export async function review(job, runtime, saved, options = {}) {
   };
   const validText = text => typeof text === 'string' && text.trim() && !secret.test(text) && !containsSecret(text);
   const validTitle = title => validText(title) && Array.from(title).length <= 70 && !/[\r\n]/.test(title);
+  function recordError(error) {
+    lastHttpStatus = Number.isInteger(error.status) ? error.status : undefined;
+    const phase = error.serverPhase ?? error.problem?.phase;
+    lastServerPhase = typeof phase === 'string' && /^[a-z0-9_-]{1,64}$/i.test(phase) && validText(phase)
+      ? phase : undefined;
+  }
   async function handle(args) {
       try {
         signal.throwIfAborted();
@@ -221,11 +228,11 @@ export async function review(job, runtime, saved, options = {}) {
             };
             const write = () => updating ? updateMemory(runtime, args.id, {
               title, content: args.content.trim(), parentId: args.parent,
-              expectedRevision: args.exact_revision ?? args.expected_revision, onVerified,
+              expectedRevision: args.exact_revision ?? args.expected_revision, onVerified, onUncertain: recordError,
             }, operation) : save(runtime, trivial ? args.content : '[parent=' + args.parent + '] ' + args.content,
-              operation, trivial ? { importance: 'trivial', onVerified } : {
+              operation, trivial ? { importance: 'trivial', onVerified, onUncertain: recordError } : {
                 title, reviewedCandidates: true, candidateReview: lastCandidates.doc,
-                reviewToken: args.review_token ?? lastCandidates.doc.review_token, onVerified,
+                reviewToken: args.review_token ?? lastCandidates.doc.review_token, onVerified, onUncertain: recordError,
               });
             activeWrite = Promise.resolve().then(write).then(result => {
               uncertain = result.startsWith('写入结果未知') || result.startsWith('已收到写入回执');
@@ -243,8 +250,17 @@ export async function review(job, runtime, saved, options = {}) {
         }
       } catch (error) {
         pending = true;
-        if (args?.action === 'show' || error.code === 'index_pending') reviewBlocked = true;
-        lastReason = args?.action === 'show' || error.code === 'index_pending' ? 'candidate_conflict' : 'gate_pending';
+        recordError(error);
+        const indexPending = error.code === 'index_pending' || error.problem?.code === 'index_pending' ||
+          lastServerPhase === 'index_pending';
+        const blocked = args?.action === 'show' || indexPending;
+        if (blocked) reviewBlocked = true;
+        if (error.status === 503 && (PRE_COMMIT_503_PHASES.has(lastServerPhase) || indexPending)) {
+          lastServerPhase ??= 'index_pending';
+          lastReason = lastServerPhase === 'index_pending' ? 'index_pending' : 'runtime_' + lastServerPhase;
+        } else {
+          lastReason = blocked ? 'candidate_conflict' : 'gate_pending';
+        }
         return answer({ error: error.code ?? error.name, status: error.status ?? null, message: error.message }, false);
       }
   }
@@ -283,6 +299,8 @@ export async function review(job, runtime, saved, options = {}) {
   else result = { status: 'pending', reason: 'model_pending' };
   return { ...result, ids: saved.map(item => item.id), tool_calls: toolCalls, model,
     duration_ms: Date.now() - started,
+    ...(lastHttpStatus !== undefined && { http_status: lastHttpStatus }),
+    ...(lastServerPhase && { server_phase: lastServerPhase }),
     ...((output?.stderrTail || failure?.stderrTail) ? {
       stderr_tail: redact(output?.stderrTail || failure.stderrTail, [bridge.bridgeToken, runtime.token]),
     } : {}),

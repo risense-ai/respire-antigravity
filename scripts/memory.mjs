@@ -4,7 +4,7 @@ export const secret = /(?:password|passwd|pwd|api[_ -]?key|token|密码|口令|�
 
 const HIGH_SIMILARITY_MERGE_FLOOR = 0.75;
 
-export async function updateMemory(runtime, id, { title, content, parentId, expectedRevision, onVerified }, operation) {
+export async function updateMemory(runtime, id, { title, content, parentId, expectedRevision, onVerified, onUncertain }, operation) {
   if (typeof id !== 'string' || !fullId.test(id)) throw new Error('Invalid memory ID');
   const health = await runtime.health();
   if (health.workspace_mode !== 'normal') return '未写入，当前工作区未允许写入。';
@@ -25,6 +25,7 @@ export async function updateMemory(runtime, id, { title, content, parentId, expe
     }, operation);
   } catch (error) {
     if (!error.writeUncertain) throw error;
+    onUncertain?.(error.cause ?? error);
     return '写入结果未知，请先查库。操作 ID ' + operation + '。';
   }
   if (doc?.id !== id) return '写入结果未知，请先查库。操作 ID ' + operation + '。';
@@ -58,7 +59,7 @@ export async function entry(runtime, id, reviewSession) {
 }
 
 export async function save(runtime, input, operation, { title: reviewedTitle, exactRevision, reviewToken,
-  reviewedCandidates = false, candidateReview, importance = 'important', onVerified } = {}) {
+  reviewedCandidates = false, candidateReview, importance = 'important', onVerified, onUncertain } = {}) {
   const parentOption = input.match(/^\[parent=([\da-f-]+)\]\s*/i);
   const content = (parentOption ? input.slice(parentOption[0].length) : input).trim();
   if (!content) return '未写入，记忆正文为空。';
@@ -103,6 +104,7 @@ export async function save(runtime, input, operation, { title: reviewedTitle, ex
     }, operation);
   } catch (error) {
     if (!error.writeUncertain) throw error;
+    onUncertain?.(error.cause ?? error);
     console.error('Respire write outcome unknown:', error.code ?? error.name, error.status ?? null, error.message);
     return '写入结果未知，请先查库。操作 ID ' + operation + '。';
   }
