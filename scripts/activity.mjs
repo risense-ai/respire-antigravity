@@ -59,6 +59,10 @@ async function previous(event, rows, current) {
         const count = Array.isArray(archived.ids) ? archived.ids.length : 0;
         save = archived.status === 'stored' && !count ? '写入或回读结果待确认'
           : (archiveStates.get(archived.status) ?? '后台结果未知') + (count ? ' · ' + count + ' 条已回读' : '');
+        if (archived.status === 'stored' && archived.pending_important === true) save += '（另有长期项待审查）';
+        const reason = archived.reason || archived.error;
+        if (['pending', 'failed'].includes(archived.status) && typeof reason === 'string' &&
+            /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(reason)) save += ' · ' + reason;
       } else {
         const explicit = await load('operations', id);
         if (explicit) save = explicit.text ?? '显式保存结果待确认';

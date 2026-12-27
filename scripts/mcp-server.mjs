@@ -3,6 +3,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { chainMemory, createClient, formatRuntimeError, formatTitleBlock, markQueryLog, recallTitles, showMemory } from './openapi.mjs';
+import { archiveTool, forwardArchiveTool } from './archive-bridge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const manifestPath = path.resolve(__dirname, '..', 'plugin.json');
@@ -12,7 +13,7 @@ function readVersion() {
     const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (typeof raw?.version === 'string' && raw.version.trim()) return raw.version.trim();
   } catch {}
-  return '0.3.8';
+  return '0.4.0';
 }
 
 const SERVER_VERSION = readVersion();
@@ -133,6 +134,7 @@ function toolResult(text, isError = false) {
 }
 
 async function handleToolCall(name, args) {
+  if (process.env.RESPIRE_ARCHIVE_WORKER === '1') return forwardArchiveTool(name, args);
   const client = createClient();
   if (name === 'respire_recall') {
     const query = typeof args?.query === 'string' ? args.query.trim() : '';
@@ -225,7 +227,9 @@ async function handleMessage(msg) {
   }
   if (method === 'notifications/initialized' || method === '$/cancelRequest') return;
   if (method === 'ping') return sendResult(id, {});
-  if (method === 'tools/list') return sendResult(id, { tools: TOOLS });
+  if (method === 'tools/list') return sendResult(id, {
+    tools: process.env.RESPIRE_ARCHIVE_WORKER === '1' ? [archiveTool] : TOOLS,
+  });
   if (method === 'tools/call') {
     const result = await handleToolCall(params?.name, params?.arguments || {});
     return sendResult(id, result);

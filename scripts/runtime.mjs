@@ -15,9 +15,18 @@ export class Runtime extends RuntimeClient {
     this.expectedScope = { ...this.scope, ...this.expectedScope };
   }
 
-  async remember(payload, operation) {
+  remember(payload, operation) {
+    return this._mutate('POST', '/v1/memories', payload, operation);
+  }
+
+  update(id, payload, operation) {
+    return this._mutate('PATCH', `/v1/memories/${encodeURIComponent(id)}`, payload, operation);
+  }
+
+  async _mutate(method, path, payload, operation) {
     try {
-      return await this.write({ ...payload, operation_id: operation, idempotency_key: operation });
+      const body = { ...payload, operation_id: operation, idempotency_key: operation, expected_scope: this.scope };
+      return await (method === 'POST' ? this.write(body) : this.request(method, path, body));
     } catch (error) {
       if (!error.writeSubmitted || (!['timeout', 'transport_error', 'aborted', 'invalid_json'].includes(error.code) &&
           !(error.code === 'http_error' && (error.status === 409 || (error.status >= 500 && error.status < 600))))) throw error;
@@ -26,7 +35,8 @@ export class Runtime extends RuntimeClient {
         await this.health();
         const receipt = await this.receipt(operation);
         if (receipt.operation_id !== operation || receipt.outcome !== 'committed' ||
-            (receipt.idempotency_key != null && receipt.idempotency_key !== operation)) {
+            (receipt.idempotency_key != null && receipt.idempotency_key !== operation) ||
+            (method === 'PATCH' && receipt.memory_id !== decodeURIComponent(path.split('/').at(-1)))) {
           throw new Error('Runtime write receipt identity mismatch');
         }
         return { id: receipt.memory_id };
