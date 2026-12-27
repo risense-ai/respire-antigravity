@@ -12,7 +12,10 @@ setup:
 build:
 	node --check scripts/activity.mjs
 	node --check scripts/archive.mjs
-	node --check scripts/codex.mjs
+	node --check scripts/agy.mjs
+	node --check scripts/archive-bridge.mjs
+	node --check scripts/mcp-server.mjs
+	node --check scripts/openapi.mjs
 	node --check scripts/hook.mjs
 	node --check scripts/memory.mjs
 	node --check scripts/runtime.mjs
@@ -21,7 +24,7 @@ build:
 	node --check scripts/checks/check-all.mjs
 
 test:
-	node --test tests/guards.test.mjs tests/runtime.test.mjs
+	node --test tests/guards.test.mjs tests/runtime.test.mjs tests/archive.test.mjs
 
 check:
 	node scripts/checks/check-all.mjs

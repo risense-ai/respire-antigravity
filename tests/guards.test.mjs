@@ -1,11 +1,24 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { recallActivity, statusReceipt } from '../scripts/activity.mjs';
 import { applyZipUpdate, compareVersions, parseChecksums } from '../scripts/update.mjs';
+
+// Keep receipts and temporary update installations inside this worktree.
+mkdirSync('build', { recursive: true });
+const testHome = mkdtempSync(join(process.cwd(), 'build', 'guard-home-'));
+const originalEnv = Object.fromEntries(['HOME', 'USERPROFILE', 'TMP', 'TEMP', 'TMPDIR'].map(key => [key, process.env[key]]));
+for (const key of Object.keys(originalEnv)) process.env[key] = testHome;
+const { recallActivity, statusReceipt } = await import('../scripts/activity.mjs');
+after(() => {
+  for (const [key, value] of Object.entries(originalEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(testHome, { recursive: true, force: true });
+});
 
 test('repository guard', () => {
   const result = spawnSync(process.execPath, ['scripts/checks/check-all.mjs'], {

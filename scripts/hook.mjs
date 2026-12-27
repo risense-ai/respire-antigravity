@@ -1,3 +1,8 @@
+if (process.env.RESPIRE_ARCHIVE_WORKER === '1') {
+  process.stdout.write('{}\n');
+  process.exit(0);
+}
+
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
