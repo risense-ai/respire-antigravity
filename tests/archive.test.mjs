@@ -478,6 +478,43 @@ for (const rejection of ['scope_mismatch', 'contains_secret', 'invalid_target', 
   });
 }
 
+const unavailable = { code: 'runtime_unavailable', detail: 'Runtime unavailable', retryable: true,
+  status: 503, title: 'Runtime unavailable', type: 'about:blank' };
+
+for (const phase of ['queue_timeout', 'queue_full', 'store_not_ready', 'check_timeout', 'index_pending']) {
+  test('pre-commit 503 leaves archive pending without receipt lookup: ' + phase, async t => {
+    const writeProblem = phase === 'index_pending' ? { ...unavailable, code: phase } : { ...unavailable, phase };
+    const { runtime, requests } = await fixture(t, { writeProblem });
+    await assert.rejects(runtime.remember({ content, importance: 'trivial' }, 'precommit'),
+      { writeUncertain: false, serverPhase: phase });
+    assert.equal(requests.at(-1).path, '/v1/memories');
+    const { result } = await archiveReview(runtime, undefined, async call => {
+      await call({ action: 'policy' });
+      await call({ action: 'recall', query: 'related topics' });
+      await call({ action: 'remember', importance: 'trivial', content });
+    });
+    assert.equal(result.status, 'pending');
+    assert.equal(result.reason, phase === 'index_pending' ? phase : 'runtime_' + phase);
+    assert.equal(result.http_status, 503);
+    assert.equal(result.server_phase, phase);
+    assert.equal(requests.filter(row => row.path.includes('/receipts/')).length, 0);
+  });
+}
+
+for (const phase of [undefined, 'commit_unknown', 'unsafe phase text']) {
+  test('ambiguous 503 with missing receipt remains unconfirmed: ' + phase, async t => {
+    const { runtime, requests } = await fixture(t, { writeProblem: { ...unavailable, phase }, receiptStatus: 404 });
+    const { result } = await archiveReview(runtime, async () => {});
+    assert.equal(result.status, 'unconfirmed');
+    assert.equal(result.reason, 'write_unconfirmed');
+    assert.equal(result.http_status, 503);
+    assert.equal(result.server_phase, phase === 'commit_unknown' ? phase : undefined);
+    const post = requests.findIndex(row => row.path === '/v1/memories');
+    assert.equal(requests[post + 1].path, '/v1/health');
+    assert.equal(requests.filter(row => row.path.includes('/receipts/')).length, 1);
+  });
+}
+
 for (const failure of [{ dropWrite: true }, { writeStatus: 409 }, { writeStatus: 503 }]) {
   test('archive blocks further writes after uncertainty: ' + JSON.stringify(failure), async t => {
     const { runtime, requests } = await fixture(t, { ...failure, receiptStatus: 404 });

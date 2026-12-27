@@ -21,8 +21,8 @@ export async function fixture(t, options = {}) {
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
     requests.push({ method: request.method, path: request.url, auth: request.headers.authorization, body });
-    const reply = (value, status = 200) => {
-      response.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
+    const reply = (value, status = 200, type = 'application/json') => {
+      response.writeHead(status, { 'content-type': type, connection: 'close' });
       response.end(JSON.stringify(value));
     };
     if (request.url === '/v1/health') return reply(health, options.healthStatus ?? 200);
@@ -43,6 +43,7 @@ export async function fixture(t, options = {}) {
       case '/v1/memories/recall': return reply({ hits: options.hits ?? [{ memory: parent, score: 0.9 }] });
       case '/v1/memories/candidates': return reply({ merge: options.merge ?? [], parent: [], ...options.review });
       case '/v1/memories':
+        if (options.writeProblem) return reply(options.writeProblem, 503, 'application/problem+json');
         if (options.writeStatus && options.writeStatus < 500) return reply({}, options.writeStatus);
         stored = body.importance === 'trivial'
           ? { ...body, id: memoryId, title: 'Daily diary', content: 'Daily diary\n' + body.content }
